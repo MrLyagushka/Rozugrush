@@ -3,11 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from aiogram import Bot
 from aiogram.enums import ChatMemberStatus
+from aiogram.exceptions import TelegramForbiddenError
 
 from rozugrush.config import Config
 from rozugrush.db import Database
-from rozugrush.services import finish_giveaway
+from rozugrush.services import cancel_giveaway, finish_giveaway, run_self_test
 from rozugrush.timeutil import now_utc
 
 CFG = Config("x", frozenset({1}), -100, 3, "unused")
@@ -87,3 +89,66 @@ async def test_all_participants_excluded_no_winners(db):
     await finish_giveaway(bot, db, CFG, g2)
     assert await db.winner_ids(g2) == []
     assert (await db.get_giveaway(g2))["status"] == "finished"
+
+
+def _real_bot():
+    bot = Bot("123456:TEST")
+    bot.session = AsyncMock(
+        return_value=SimpleNamespace(status=ChatMemberStatus.MEMBER, message_id=77)
+    )
+    return bot
+
+
+async def test_finish_real_bot_method_signatures(db):
+    gid = await _active_giveaway(db)
+    await _join(db, gid, 1, 2)
+    await finish_giveaway(_real_bot(), db, CFG, gid)
+    assert (await db.get_giveaway(gid))["status"] == "finished"
+
+
+async def test_cancel_real_bot_method_signatures(db):
+    gid = await _active_giveaway(db)
+    sched = SimpleNamespace(cancel=lambda gid: None)
+    await cancel_giveaway(_real_bot(), db, sched, CFG, gid)
+    assert (await db.get_giveaway(gid))["status"] == "cancelled"
+
+
+def _selftest_bot():
+    bot = AsyncMock()
+    bot.send_message.return_value = SimpleNamespace(message_id=77)
+    bot.get_chat_member.return_value = SimpleNamespace(status=ChatMemberStatus.MEMBER)
+    return bot
+
+
+async def test_self_test_all_ok():
+    client = AsyncMock()
+    client.health.return_value = {"status": "ok"}
+    client.get_user_id.return_value = 55
+    lines = await run_self_test(_selftest_bot(), CFG, client, 111, 100)
+    text = "\n".join(lines)
+    assert "❌" not in text
+    assert "Пополнение" in text
+    client.add_balance.assert_awaited_once_with(55, 100, "Rozugrush /test")
+
+
+async def test_self_test_no_bedolaga():
+    lines = await run_self_test(_selftest_bot(), CFG, None, 111, 100)
+    assert any("не настроен" in line for line in lines)
+
+
+async def test_self_test_channel_fail():
+    bot = _selftest_bot()
+    bot.send_message.side_effect = TelegramForbiddenError(
+        SimpleNamespace(), "bot is not a member"
+    )
+    lines = await run_self_test(bot, CFG, None, 111, 0)
+    assert any("❌ Отправка в канал" in line for line in lines)
+
+
+async def test_self_test_user_not_found():
+    client = AsyncMock()
+    client.health.return_value = {"status": "ok"}
+    client.get_user_id.return_value = None
+    lines = await run_self_test(_selftest_bot(), CFG, client, 111, 100)
+    assert any("не найден в Bedolaga" in line for line in lines)
+    client.add_balance.assert_not_awaited()

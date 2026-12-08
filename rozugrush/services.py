@@ -8,7 +8,7 @@ from datetime import timedelta
 import aiohttp
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus, ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .bedolaga import BedolagaClient, BedolagaError
@@ -27,7 +27,7 @@ SUBSCRIBED_STATUSES = {
 
 async def is_subscribed(bot: Bot, channel_id: int | str, user_id: int) -> bool:
     try:
-        member = await bot.get_chat_member(channel_id, user_id)
+        member = await bot.get_chat_member(chat_id=channel_id, user_id=user_id)
     except (TelegramBadRequest, TelegramForbiddenError):
         return False
     if member.status == ChatMemberStatus.RESTRICTED:
@@ -57,7 +57,7 @@ async def publish_giveaway(bot: Bot, db: Database, sched, cfg: Config, gid: int)
     kb = join_keyboard(gid)
     if post["photo_file_id"]:
         msg = await bot.send_photo(
-            cfg.channel_id,
+            chat_id=cfg.channel_id,
             photo=post["photo_file_id"],
             caption=post["text"],
             reply_markup=kb,
@@ -65,7 +65,7 @@ async def publish_giveaway(bot: Bot, db: Database, sched, cfg: Config, gid: int)
         )
     else:
         msg = await bot.send_message(
-            cfg.channel_id, post["text"], reply_markup=kb, parse_mode=None
+            chat_id=cfg.channel_id, text=post["text"], reply_markup=kb, parse_mode=None
         )
     await db.set_channel_message(gid, msg.message_id)
     await db.set_status(gid, "active")
@@ -147,9 +147,57 @@ async def notify_admin_unissued(bot: Bot, cfg: Config, g: dict, unissued: list[d
     text = "\n".join(lines)
     for admin_id in cfg.admin_ids:
         try:
-            await bot.send_message(admin_id, text)
+            await bot.send_message(chat_id=admin_id, text=text)
         except (TelegramBadRequest, TelegramForbiddenError):
             log.warning("Не удалось отправить уведомление админу %s", admin_id)
+
+
+async def run_self_test(
+    bot: Bot, cfg: Config, bedolaga: BedolagaClient | None, admin_id: int, kopeks: int
+) -> list[str]:
+    lines = ["🧪 Тест Rozugrush:"]
+    try:
+        msg = await bot.send_message(
+            chat_id=cfg.channel_id,
+            text="🧪 Тест Rozugrush: отправка сообщений в канал работает.",
+        )
+        lines.append("✅ Отправка сообщений в канал")
+        try:
+            await bot.delete_message(chat_id=cfg.channel_id, message_id=msg.message_id)
+        except TelegramAPIError:
+            lines.append("⚠️ Тестовое сообщение не удалено (нет права удаления)")
+    except TelegramAPIError as e:
+        lines.append(f"❌ Отправка в канал: {e}")
+    try:
+        member = await bot.get_chat_member(chat_id=cfg.channel_id, user_id=admin_id)
+        lines.append(f"✅ Проверка подписки (твой статус: {member.status})")
+    except TelegramAPIError as e:
+        lines.append(f"❌ Проверка подписки: {e}")
+    if bedolaga is None:
+        lines.append("⚪ Bedolaga не настроен (BEDOLAGA_URL / BEDOLAGA_API_KEY в .env)")
+        return lines
+    bedolaga_errors = (BedolagaError, aiohttp.ClientError, asyncio.TimeoutError)
+    try:
+        health = await bedolaga.health()
+        lines.append(f"✅ Bedolaga /health: {health.get('status', '?')}")
+    except bedolaga_errors as e:
+        lines.append(f"❌ Bedolaga /health: {e}")
+    try:
+        uid = await bedolaga.get_user_id(admin_id)
+    except bedolaga_errors as e:
+        lines.append(f"❌ Поиск тебя в Bedolaga: {e}")
+        return lines
+    if uid is None:
+        lines.append("⚠️ Ты не найден в Bedolaga — запусти бота-магазина (/start)")
+        return lines
+    lines.append(f"✅ Поиск в Bedolaga (твой id: {uid})")
+    if kopeks > 0:
+        try:
+            await bedolaga.add_balance(uid, kopeks, "Rozugrush /test")
+            lines.append(f"✅ Пополнение твоего баланса на {fmt_rubles(kopeks)}")
+        except bedolaga_errors as e:
+            lines.append(f"❌ Пополнение баланса: {e}")
+    return lines
 
 
 async def finish_giveaway(
@@ -182,15 +230,15 @@ async def finish_giveaway(
     else:
         lines.append("Никто не участвовал.")
     await bot.send_message(
-        cfg.channel_id,
-        "\n".join(lines),
+        chat_id=cfg.channel_id,
+        text="\n".join(lines),
         reply_to_message_id=g["channel_message_id"],
         parse_mode=ParseMode.HTML,
     )
     if g["channel_message_id"]:
         try:
             await bot.edit_message_reply_markup(
-                cfg.channel_id, g["channel_message_id"], reply_markup=None
+                chat_id=cfg.channel_id, message_id=g["channel_message_id"], reply_markup=None
             )
         except TelegramBadRequest:
             pass
@@ -232,7 +280,7 @@ async def cancel_giveaway(bot: Bot, db: Database, sched, cfg: Config, gid: int) 
     if g["status"] == "active" and g["channel_message_id"]:
         try:
             await bot.edit_message_reply_markup(
-                cfg.channel_id, g["channel_message_id"], reply_markup=None
+                chat_id=cfg.channel_id, message_id=g["channel_message_id"], reply_markup=None
             )
         except TelegramBadRequest:
             pass

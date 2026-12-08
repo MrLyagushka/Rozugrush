@@ -15,6 +15,7 @@ from ..services import (
     fmt_rubles,
     issue_balance_prizes,
     notify_admin_unissued,
+    run_self_test,
 )
 from ..timeutil import fmt_local, now_utc, parse_iso, parse_local
 
@@ -106,6 +107,8 @@ HELP_TEXT = (
     "/newgiveaway — создать розыгрыш\n"
     "/newpost — создать пост\n"
     "/newseries — создать серию (еженедельный розыгрыш)\n"
+    "/test [сумма ₽] — самопроверка: канал, подписка, Bedolaga, пополнение\n"
+    "   твоего баланса (по умолчанию 1 ₽)\n"
     "/cancel — сбросить текущий диалог\n\n"
     "Время вводится в формате ДД.ММ.ГГГГ ЧЧ:ММ (или «сейчас» для старта)."
 )
@@ -142,6 +145,25 @@ def build_admin_router(cfg: Config) -> Router:
         await state.clear()
         await state.set_state(NewPost.text)
         await m.answer("Текст поста?", reply_markup=cancel_kb())
+
+    @r.message(Command("test"))
+    async def cmd_test(m: Message, bot: Bot, bedolaga: BedolagaClient | None) -> None:
+        parts = (m.text or "").split()
+        kopeks = 100
+        if len(parts) > 1:
+            try:
+                rub = float(parts[1].replace(",", "."))
+                if rub < 0:
+                    raise ValueError
+            except ValueError:
+                await m.answer(
+                    "Формат: /test [сумма ₽] — сумма пополнения твоего баланса "
+                    "в Bedolaga (по умолчанию 1 ₽)."
+                )
+                return
+            kopeks = round(rub * 100)
+        lines = await run_self_test(bot, cfg, bedolaga, m.from_user.id, kopeks)
+        await m.answer("\n".join(lines))
 
     @r.callback_query(F.data == "fsm:cancel")
     async def cb_fsm_cancel(cb: CallbackQuery, state: FSMContext) -> None:

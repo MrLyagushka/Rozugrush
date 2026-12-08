@@ -11,6 +11,14 @@ class BedolagaClient:
         self._headers = {"X-API-Key": api_key}
         self._timeout = aiohttp.ClientTimeout(total=30)
 
+    async def health(self) -> dict:
+        url = f"{self.base_url}/health"
+        async with aiohttp.ClientSession(timeout=self._timeout) as session:
+            async with session.get(url) as resp:
+                if resp.status != 200:
+                    raise BedolagaError(f"GET {url}: HTTP {resp.status}")
+                return await resp.json()
+
     async def get_user_id(self, telegram_id: int) -> int | None:
         url = f"{self.base_url}/users/by-telegram-id/{telegram_id}"
         async with aiohttp.ClientSession(

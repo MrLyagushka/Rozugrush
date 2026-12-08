@@ -96,13 +96,13 @@ async def test_finish_not_found_dms_admin_post_unchanged(db):
     client.get_user_id.return_value = None
     await finish_giveaway(bot, db, CFG, gid, bedolaga=client)
     channel_calls = [
-        c for c in bot.send_message.await_args_list if c.args[0] == CFG.channel_id
+        c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == CFG.channel_id
     ]
     assert len(channel_calls) == 1
-    assert "не найден" not in channel_calls[0].args[1]
-    admin_calls = [c for c in bot.send_message.await_args_list if c.args[0] == 111]
+    assert "не найден" not in channel_calls[0].kwargs["text"]
+    admin_calls = [c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == 111]
     assert len(admin_calls) == 1
-    text = admin_calls[0].args[1]
+    text = admin_calls[0].kwargs["text"]
     assert "100 ₽" in text
     assert "id" in text
     rows = await db.wins_with_status(gid)
@@ -116,7 +116,7 @@ async def test_finish_issued_no_admin_dm(db):
     client = AsyncMock()
     client.get_user_id.return_value = 55
     await finish_giveaway(bot, db, CFG, gid, bedolaga=client)
-    admin_calls = [c for c in bot.send_message.await_args_list if c.args[0] == 111]
+    admin_calls = [c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == 111]
     assert admin_calls == []
     rows = await db.wins_with_status(gid)
     assert rows[0]["prize_status"] == "issued"

@@ -120,35 +120,70 @@ def _selftest_bot():
     return bot
 
 
-async def test_self_test_all_ok():
+async def test_self_test_all_ok(db):
     client = AsyncMock()
     client.health.return_value = {"status": "ok"}
     client.get_user_id.return_value = 55
-    lines = await run_self_test(_selftest_bot(), CFG, client, 111, 100)
+    lines = await run_self_test(_selftest_bot(), db, CFG, client, 111, 100)
     text = "\n".join(lines)
     assert "❌" not in text
     assert "Пополнение" in text
     client.add_balance.assert_awaited_once_with(55, 100, "Rozugrush /test")
 
 
-async def test_self_test_no_bedolaga():
-    lines = await run_self_test(_selftest_bot(), CFG, None, 111, 100)
+async def test_self_test_no_bedolaga(db):
+    lines = await run_self_test(_selftest_bot(), db, CFG, None, 111, 100)
     assert any("не настроен" in line for line in lines)
 
 
-async def test_self_test_channel_fail():
+async def test_self_test_channel_fail(db):
     bot = _selftest_bot()
     bot.send_message.side_effect = TelegramForbiddenError(
         SimpleNamespace(), "bot is not a member"
     )
-    lines = await run_self_test(bot, CFG, None, 111, 0)
+    lines = await run_self_test(bot, db, CFG, None, 111, 0)
     assert any("❌ Отправка в канал" in line for line in lines)
 
 
-async def test_self_test_user_not_found():
+async def test_self_test_user_not_found(db):
     client = AsyncMock()
     client.health.return_value = {"status": "ok"}
     client.get_user_id.return_value = None
-    lines = await run_self_test(_selftest_bot(), CFG, client, 111, 100)
+    lines = await run_self_test(_selftest_bot(), db, CFG, client, 111, 100)
     assert any("не найден в Bedolaga" in line for line in lines)
     client.add_balance.assert_not_awaited()
+
+
+async def test_self_test_topup_dm(db):
+    client = AsyncMock()
+    client.health.return_value = {"status": "ok"}
+    client.get_user_id.return_value = 55
+    bot = _selftest_bot()
+    await run_self_test(bot, db, CFG, client, 111, 100)
+    dms = [c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == 111]
+    assert len(dms) == 1
+    assert "1 ₽" in dms[0].kwargs["text"]
+
+
+async def test_prize_dm_forbidden_swallowed(db):
+    pid = await db.create_post("Пост", None)
+    start = now_utc() - timedelta(minutes=5)
+    gid = await db.create_giveaway(
+        "G", "Приз", 1, start, start + timedelta(minutes=1), pid, balance_prize_kopeks=10000
+    )
+    await db.set_status(gid, "active")
+    await db.set_channel_message(gid, 100)
+    await _join(db, gid, 1)
+    bot = _bot()
+
+    async def send(chat_id, text, **kw):
+        if chat_id == 1:
+            raise TelegramForbiddenError(SimpleNamespace(), "bot can't initiate")
+        return SimpleNamespace(message_id=1)
+
+    bot.send_message.side_effect = send
+    client = AsyncMock()
+    client.get_user_id.return_value = 55
+    await finish_giveaway(bot, db, CFG, gid, bedolaga=client)
+    assert (await db.get_giveaway(gid))["status"] == "finished"
+    assert (await db.wins_with_status(gid))[0]["prize_status"] == "issued"

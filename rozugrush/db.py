@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS series (
     created_at TEXT NOT NULL,
     balance_prize_kopeks INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS texts (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -309,3 +313,26 @@ class Database:
     async def delete_series(self, series_id: int) -> None:
         await self._conn.execute("DELETE FROM series WHERE id = ?", (series_id,))
         await self._conn.commit()
+
+    async def get_text(self, key: str) -> str | None:
+        async with self._conn.execute(
+            "SELECT value FROM texts WHERE key = ?", (key,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row["value"] if row else None
+
+    async def set_text(self, key: str, value: str) -> None:
+        await self._conn.execute(
+            "INSERT INTO texts (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        await self._conn.commit()
+
+    async def reset_text(self, key: str) -> None:
+        await self._conn.execute("DELETE FROM texts WHERE key = ?", (key,))
+        await self._conn.commit()
+
+    async def list_text_keys(self) -> list[str]:
+        async with self._conn.execute("SELECT key FROM texts ORDER BY key") as cur:
+            return [r["key"] for r in await cur.fetchall()]

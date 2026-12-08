@@ -53,7 +53,8 @@ async def test_issue_success(db):
     await db.record_winners(gid, [1], initial_status="pending")
     client = AsyncMock()
     client.get_user_id.return_value = 55
-    unissued = await issue_balance_prizes(db, client, gid)
+    bot = _bot()
+    unissued = await issue_balance_prizes(bot, db, CFG, client, gid)
     assert unissued == []
     client.add_balance.assert_awaited_once()
     args = client.add_balance.await_args.args
@@ -61,6 +62,9 @@ async def test_issue_success(db):
     assert args[1] == 10000
     rows = await db.wins_with_status(gid)
     assert rows[0]["prize_status"] == "issued"
+    dm = [c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == 1]
+    assert len(dm) == 1
+    assert "100 ₽" in dm[0].kwargs["text"]
 
 
 async def test_issue_not_found_and_error(db):
@@ -73,7 +77,7 @@ async def test_issue_not_found_and_error(db):
 
     client.get_user_id.side_effect = get_user
     client.add_balance.side_effect = BedolagaError("HTTP 500")
-    unissued = await issue_balance_prizes(db, client, gid)
+    unissued = await issue_balance_prizes(_bot(), db, CFG, client, gid)
     assert {r["user_id"]: r["prize_status"] for r in unissued} == {
         1: "not_found",
         2: "error",
@@ -84,7 +88,7 @@ async def test_retry_skips_issued(db):
     gid = await _active_giveaway(db)
     await db.record_winners(gid, [1], initial_status="issued")
     client = AsyncMock()
-    unissued = await issue_balance_prizes(db, client, gid)
+    unissued = await issue_balance_prizes(_bot(), db, CFG, client, gid)
     assert unissued == []
     client.get_user_id.assert_not_awaited()
 

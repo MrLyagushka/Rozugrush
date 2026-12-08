@@ -1,0 +1,59 @@
+import pytest
+
+from rozugrush.db import Database
+from rozugrush.texts import (
+    DEFAULT_TEXTS,
+    KEY_GROUP,
+    TEXT_GROUPS,
+    TEXT_LABELS,
+    get_text,
+    placeholders,
+)
+
+
+@pytest.fixture
+async def db(tmp_path):
+    d = Database(str(tmp_path / "t.db"))
+    await d.connect()
+    yield d
+    await d.close()
+
+
+def test_catalog_integrity():
+    grouped = [k for keys in TEXT_GROUPS.values() for k in keys]
+    assert len(grouped) == len(set(grouped))
+    assert set(grouped) == set(DEFAULT_TEXTS)
+    assert set(grouped) == set(TEXT_LABELS)
+    assert set(KEY_GROUP) == set(DEFAULT_TEXTS)
+
+
+def test_placeholders():
+    assert placeholders("prize_dm") == ["amount", "title"]
+    assert placeholders("join_ok") == ["count"]
+    assert placeholders("menu_main") == []
+
+
+async def test_get_text_default(db):
+    assert await get_text(db, "join_ok", count=5) == "✅ Вы участвуете! Участников: 5"
+
+
+async def test_get_text_override_and_reset(db):
+    await db.set_text("join_ok", "Ура! {count}")
+    assert await get_text(db, "join_ok", count=3) == "Ура! 3"
+    assert await db.list_text_keys() == ["join_ok"]
+    await db.set_text("join_ok", "Ещё раз {count}")
+    assert await get_text(db, "join_ok", count=4) == "Ещё раз 4"
+    await db.reset_text("join_ok")
+    assert await db.get_text("join_ok") is None
+    assert await db.list_text_keys() == []
+
+
+async def test_broken_override_falls_back(db):
+    await db.set_text("join_ok", "{unknown} {count")
+    assert await get_text(db, "join_ok", count=2) == DEFAULT_TEXTS["join_ok"].format(count=2)
+
+
+async def test_bedolaga_test_description_editable(db):
+    assert await get_text(db, "bedolaga_test_description") == "Rozugrush /test"
+    await db.set_text("bedolaga_test_description", "Мой тест")
+    assert await get_text(db, "bedolaga_test_description") == "Мой тест"

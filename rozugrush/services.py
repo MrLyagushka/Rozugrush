@@ -14,6 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from .bedolaga import BedolagaClient, BedolagaError
 from .config import Config
 from .db import Database
+from .texts import get_text
 from .timeutil import now_utc
 
 log = logging.getLogger(__name__)
@@ -35,12 +36,13 @@ async def is_subscribed(bot: Bot, channel_id: int | str, user_id: int) -> bool:
     return member.status in SUBSCRIBED_STATUSES
 
 
-def join_keyboard(giveaway_id: int) -> InlineKeyboardMarkup:
+async def join_keyboard(db: Database, giveaway_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🎉 Участвовать", callback_data=f"join:{giveaway_id}"
+                    text=await get_text(db, "btn_join"),
+                    callback_data=f"join:{giveaway_id}",
                 )
             ]
         ]
@@ -54,7 +56,7 @@ async def publish_giveaway(bot: Bot, db: Database, sched, cfg: Config, gid: int)
     post = await db.get_post(g["post_id"])
     if post is None:
         return
-    kb = join_keyboard(gid)
+    kb = await join_keyboard(db, gid)
     if post["photo_file_id"]:
         msg = await bot.send_photo(
             chat_id=cfg.channel_id,
@@ -110,8 +112,19 @@ def fmt_rubles(kopeks: int) -> str:
     return f"{text} ₽"
 
 
-async def issue_balance_prizes(db: Database, bedolaga: BedolagaClient, gid: int) -> list[dict]:
+async def _dm(bot: Bot, user_id: int, text: str) -> None:
+    try:
+        await bot.send_message(chat_id=user_id, text=text)
+    except (TelegramBadRequest, TelegramForbiddenError):
+        log.info("DM не доставлен пользователю %s (не запускал бота)", user_id)
+
+
+async def issue_balance_prizes(
+    bot: Bot, db: Database, cfg: Config, bedolaga: BedolagaClient, gid: int
+) -> list[dict]:
     g = await db.get_giveaway(gid)
+    amount = fmt_rubles(g["balance_prize_kopeks"])
+    description = await get_text(db, "bedolaga_prize_description", id=gid, title=g["title"])
     rows = await db.wins_with_status(gid)
     pending = [r for r in rows if r["prize_status"] != "issued"]
     for r in pending:
@@ -120,83 +133,89 @@ async def issue_balance_prizes(db: Database, bedolaga: BedolagaClient, gid: int)
             if user_id is None:
                 status = "not_found"
             else:
-                await bedolaga.add_balance(
-                    user_id,
-                    g["balance_prize_kopeks"],
-                    f"Приз в розыгрыше #{gid} «{g['title']}»",
-                )
+                await bedolaga.add_balance(user_id, g["balance_prize_kopeks"], description)
                 status = "issued"
         except (BedolagaError, aiohttp.ClientError, asyncio.TimeoutError):
             log.exception("Ошибка выдачи приза в розыгрыше %s пользователю %s", gid, r["user_id"])
             status = "error"
         await db.set_win_prize_status(gid, r["user_id"], status)
         r["prize_status"] = status
+        if status == "issued":
+            await _dm(
+                bot,
+                r["user_id"],
+                await get_text(db, "prize_dm", title=g["title"], amount=amount),
+            )
     return [r for r in pending if r["prize_status"] != "issued"]
 
 
-async def notify_admin_unissued(bot: Bot, cfg: Config, g: dict, unissued: list[dict]) -> None:
+async def notify_admin_unissued(bot: Bot, db: Database, cfg: Config, g: dict, unissued: list[dict]) -> None:
     amount = fmt_rubles(g["balance_prize_kopeks"])
     lines = [
-        f"⚠️ Приз на баланс не выдан автоматически — розыгрыш #{g['id']} «{g['title']}».",
-        f"Начисли вручную в Bedolaga по {amount}:",
+        await get_text(db, "admin_unissued_header", id=g["id"], title=g["title"]),
+        await get_text(db, "admin_unissued_amount", amount=amount),
     ]
     for r in unissued:
         contact = f"@{r['username']}" if r["username"] else (r["full_name"] or "Участник")
-        reason = "не найден в Bedolaga" if r["prize_status"] == "not_found" else "ошибка API"
-        lines.append(f"• {contact} (id {r['user_id']}) — {reason}")
+        reason = await get_text(
+            db,
+            "unissued_reason_not_found" if r["prize_status"] == "not_found" else "unissued_reason_error",
+        )
+        lines.append(
+            await get_text(db, "admin_unissued_line", contact=contact, user_id=r["user_id"], reason=reason)
+        )
     text = "\n".join(lines)
     for admin_id in cfg.admin_ids:
-        try:
-            await bot.send_message(chat_id=admin_id, text=text)
-        except (TelegramBadRequest, TelegramForbiddenError):
-            log.warning("Не удалось отправить уведомление админу %s", admin_id)
+        await _dm(bot, admin_id, text)
 
 
 async def run_self_test(
-    bot: Bot, cfg: Config, bedolaga: BedolagaClient | None, admin_id: int, kopeks: int
+    bot: Bot, db: Database, cfg: Config, bedolaga: BedolagaClient | None, admin_id: int, kopeks: int
 ) -> list[str]:
-    lines = ["🧪 Тест Rozugrush:"]
+    lines = [await get_text(db, "selftest_header")]
     try:
         msg = await bot.send_message(
-            chat_id=cfg.channel_id,
-            text="🧪 Тест Rozugrush: отправка сообщений в канал работает.",
+            chat_id=cfg.channel_id, text=await get_text(db, "selftest_channel_msg")
         )
-        lines.append("✅ Отправка сообщений в канал")
+        lines.append(await get_text(db, "selftest_channel_ok"))
         try:
             await bot.delete_message(chat_id=cfg.channel_id, message_id=msg.message_id)
         except TelegramAPIError:
-            lines.append("⚠️ Тестовое сообщение не удалено (нет права удаления)")
+            lines.append(await get_text(db, "selftest_channel_not_deleted"))
     except TelegramAPIError as e:
-        lines.append(f"❌ Отправка в канал: {e}")
+        lines.append(await get_text(db, "selftest_channel_fail", error=e))
     try:
         member = await bot.get_chat_member(chat_id=cfg.channel_id, user_id=admin_id)
-        lines.append(f"✅ Проверка подписки (твой статус: {member.status})")
+        lines.append(await get_text(db, "selftest_sub_ok", status=member.status))
     except TelegramAPIError as e:
-        lines.append(f"❌ Проверка подписки: {e}")
+        lines.append(await get_text(db, "selftest_sub_fail", error=e))
     if bedolaga is None:
-        lines.append("⚪ Bedolaga не настроен (BEDOLAGA_URL / BEDOLAGA_API_KEY в .env)")
+        lines.append(await get_text(db, "selftest_no_bedolaga"))
         return lines
     bedolaga_errors = (BedolagaError, aiohttp.ClientError, asyncio.TimeoutError)
     try:
         health = await bedolaga.health()
-        lines.append(f"✅ Bedolaga /health: {health.get('status', '?')}")
+        lines.append(await get_text(db, "selftest_health_ok", status=health.get("status", "?")))
     except bedolaga_errors as e:
-        lines.append(f"❌ Bedolaga /health: {e}")
+        lines.append(await get_text(db, "selftest_health_fail", error=e))
     try:
         uid = await bedolaga.get_user_id(admin_id)
     except bedolaga_errors as e:
-        lines.append(f"❌ Поиск тебя в Bedolaga: {e}")
+        lines.append(await get_text(db, "selftest_lookup_fail", error=e))
         return lines
     if uid is None:
-        lines.append("⚠️ Ты не найден в Bedolaga — запусти бота-магазина (/start)")
+        lines.append(await get_text(db, "selftest_not_found"))
         return lines
-    lines.append(f"✅ Поиск в Bedolaga (твой id: {uid})")
+    lines.append(await get_text(db, "selftest_lookup_ok", uid=uid))
     if kopeks > 0:
         try:
-            await bedolaga.add_balance(uid, kopeks, "Rozugrush /test")
-            lines.append(f"✅ Пополнение твоего баланса на {fmt_rubles(kopeks)}")
+            description = await get_text(db, "bedolaga_test_description")
+            await bedolaga.add_balance(uid, kopeks, description)
+            amount = fmt_rubles(kopeks)
+            lines.append(await get_text(db, "selftest_topup_ok", amount=amount))
+            await _dm(bot, admin_id, await get_text(db, "test_dm", amount=amount))
         except bedolaga_errors as e:
-            lines.append(f"❌ Пополнение баланса: {e}")
+            lines.append(await get_text(db, "selftest_topup_fail", error=e))
     return lines
 
 
@@ -215,20 +234,18 @@ async def finish_giveaway(
         excluded,
     )
     lines = [
-        f"🏁 Розыгрыш «{html.escape(g['title'])}» завершён!",
-        f"Приз: {html.escape(g['prize'])}",
-        f"Участников: {len(participants)}",
+        await get_text(db, "result_title", title=html.escape(g["title"])),
+        await get_text(db, "result_prize", prize=html.escape(g["prize"])),
+        await get_text(db, "result_count", count=len(participants)),
         "",
     ]
     if winners:
-        lines.append("🏆 Победители:")
+        lines.append(await get_text(db, "result_winners_header"))
         lines.extend(_mention(p) for p in winners)
     elif participants:
-        lines.append(
-            "Победителей нет: все участники отписаны от канала или выиграли предыдущий розыгрыш."
-        )
+        lines.append(await get_text(db, "result_no_winners"))
     else:
-        lines.append("Никто не участвовал.")
+        lines.append(await get_text(db, "result_no_participants"))
     await bot.send_message(
         chat_id=cfg.channel_id,
         text="\n".join(lines),
@@ -247,9 +264,9 @@ async def finish_giveaway(
         gid, [w["user_id"] for w in winners], initial_status="pending" if balance_prize else None
     )
     if balance_prize:
-        unissued = await issue_balance_prizes(db, bedolaga, gid)
+        unissued = await issue_balance_prizes(bot, db, cfg, bedolaga, gid)
         if unissued:
-            await notify_admin_unissued(bot, cfg, g, unissued)
+            await notify_admin_unissued(bot, db, cfg, g, unissued)
     await db.set_status(gid, "finished")
 
 

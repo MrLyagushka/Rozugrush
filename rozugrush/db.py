@@ -1,0 +1,204 @@
+from datetime import datetime
+
+import aiosqlite
+
+from .timeutil import now_utc, parse_iso
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    photo_file_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS giveaways (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    prize TEXT NOT NULL,
+    winners_count INTEGER NOT NULL,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    post_id INTEGER REFERENCES posts(id),
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    channel_message_id INTEGER,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wins (
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (giveaway_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS participants (
+    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    full_name TEXT,
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (giveaway_id, user_id)
+);
+"""
+
+
+def _giv(row: aiosqlite.Row) -> dict:
+    g = dict(row)
+    g["start_at"] = parse_iso(g["start_at"])
+    g["end_at"] = parse_iso(g["end_at"])
+    return g
+
+
+class Database:
+    def __init__(self, path: str):
+        self.path = path
+        self._conn: aiosqlite.Connection | None = None
+
+    async def connect(self) -> None:
+        self._conn = await aiosqlite.connect(self.path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.executescript(SCHEMA)
+        async with self._conn.execute("PRAGMA table_info(giveaways)") as cur:
+            cols = {r["name"] for r in await cur.fetchall()}
+        if "finished_at" not in cols:
+            await self._conn.execute("ALTER TABLE giveaways ADD COLUMN finished_at TEXT")
+        await self._conn.commit()
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+
+    async def create_post(self, text: str, photo_file_id: str | None) -> int:
+        cur = await self._conn.execute(
+            "INSERT INTO posts (text, photo_file_id, created_at) VALUES (?, ?, ?)",
+            (text, photo_file_id, now_utc().isoformat()),
+        )
+        await self._conn.commit()
+        return cur.lastrowid
+
+    async def get_post(self, post_id: int) -> dict | None:
+        async with self._conn.execute(
+            "SELECT * FROM posts WHERE id = ?", (post_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def list_posts(self) -> list[dict]:
+        async with self._conn.execute("SELECT * FROM posts ORDER BY id DESC") as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def create_giveaway(
+        self,
+        title: str,
+        prize: str,
+        winners_count: int,
+        start_at: datetime,
+        end_at: datetime,
+        post_id: int,
+    ) -> int:
+        cur = await self._conn.execute(
+            "INSERT INTO giveaways (title, prize, winners_count, start_at, end_at,"
+            " post_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)",
+            (
+                title,
+                prize,
+                winners_count,
+                start_at.isoformat(),
+                end_at.isoformat(),
+                post_id,
+                now_utc().isoformat(),
+            ),
+        )
+        await self._conn.commit()
+        return cur.lastrowid
+
+    async def get_giveaway(self, giveaway_id: int) -> dict | None:
+        async with self._conn.execute(
+            "SELECT * FROM giveaways WHERE id = ?", (giveaway_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return _giv(row) if row else None
+
+    async def list_giveaways(self) -> list[dict]:
+        async with self._conn.execute(
+            "SELECT * FROM giveaways ORDER BY id DESC"
+        ) as cur:
+            return [_giv(r) for r in await cur.fetchall()]
+
+    async def list_by_status(self, status: str) -> list[dict]:
+        async with self._conn.execute(
+            "SELECT * FROM giveaways WHERE status = ? ORDER BY id", (status,)
+        ) as cur:
+            return [_giv(r) for r in await cur.fetchall()]
+
+    async def set_status(self, giveaway_id: int, status: str) -> None:
+        if status == "finished":
+            await self._conn.execute(
+                "UPDATE giveaways SET status = ?, finished_at = ? WHERE id = ?",
+                (status, now_utc().isoformat(), giveaway_id),
+            )
+        else:
+            await self._conn.execute(
+                "UPDATE giveaways SET status = ? WHERE id = ?", (status, giveaway_id)
+            )
+        await self._conn.commit()
+
+    async def record_winners(self, giveaway_id: int, user_ids: list[int]) -> None:
+        await self._conn.executemany(
+            "INSERT OR IGNORE INTO wins (giveaway_id, user_id, created_at) VALUES (?, ?, ?)",
+            [(giveaway_id, uid, now_utc().isoformat()) for uid in user_ids],
+        )
+        await self._conn.commit()
+
+    async def winner_ids(self, giveaway_id: int) -> list[int]:
+        async with self._conn.execute(
+            "SELECT user_id FROM wins WHERE giveaway_id = ?", (giveaway_id,)
+        ) as cur:
+            return [r["user_id"] for r in await cur.fetchall()]
+
+    async def previous_finished_id(self, giveaway_id: int) -> int | None:
+        async with self._conn.execute(
+            "SELECT id FROM giveaways WHERE status = 'finished' AND id != ?"
+            " ORDER BY finished_at DESC, id DESC LIMIT 1",
+            (giveaway_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row["id"] if row else None
+
+    async def set_channel_message(self, giveaway_id: int, message_id: int) -> None:
+        await self._conn.execute(
+            "UPDATE giveaways SET channel_message_id = ? WHERE id = ?",
+            (message_id, giveaway_id),
+        )
+        await self._conn.commit()
+
+    async def set_post(self, giveaway_id: int, post_id: int) -> None:
+        await self._conn.execute(
+            "UPDATE giveaways SET post_id = ? WHERE id = ?", (post_id, giveaway_id)
+        )
+        await self._conn.commit()
+
+    async def add_participant(
+        self, giveaway_id: int, user_id: int, username: str | None, full_name: str
+    ) -> bool:
+        cur = await self._conn.execute(
+            "INSERT OR IGNORE INTO participants (giveaway_id, user_id, username,"
+            " full_name, joined_at) VALUES (?, ?, ?, ?, ?)",
+            (giveaway_id, user_id, username, full_name, now_utc().isoformat()),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+    async def count_participants(self, giveaway_id: int) -> int:
+        async with self._conn.execute(
+            "SELECT COUNT(*) AS n FROM participants WHERE giveaway_id = ?",
+            (giveaway_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row["n"]
+
+    async def list_participants(self, giveaway_id: int) -> list[dict]:
+        async with self._conn.execute(
+            "SELECT * FROM participants WHERE giveaway_id = ? ORDER BY joined_at",
+            (giveaway_id,),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]

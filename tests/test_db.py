@@ -73,6 +73,52 @@ async def test_missing_rows(db):
     assert await db.count_participants(999) == 0
 
 
+async def test_series_crud(db):
+    pid = await db.create_post("Пост", None)
+    sid = await db.create_series("Еженедельный", "Приз", 1, pid, 0, "18:00", 24)
+    s = await db.get_series(sid)
+    assert s["weekday"] == 0
+    assert s["start_time"] == "18:00"
+    assert s["duration_hours"] == 24
+    assert s["enabled"]
+    await db.set_series_enabled(sid, False)
+    assert not (await db.get_series(sid))["enabled"]
+    assert await db.list_series(enabled_only=True) == []
+    await db.set_series_enabled(sid, True)
+    assert len(await db.list_series(enabled_only=True)) == 1
+    await db.delete_series(sid)
+    assert await db.get_series(sid) is None
+
+
+async def test_giveaway_series_link(db):
+    pid = await db.create_post("Пост", None)
+    sid = await db.create_series("S", "P", 1, pid, 0, "18:00", 24)
+    start = now_utc()
+    gid = await db.create_giveaway(
+        "S", "P", 1, start, start + timedelta(hours=24), pid, series_id=sid
+    )
+    assert (await db.get_giveaway(gid))["series_id"] == sid
+    g_plain, _ = await _make_giveaway(db)
+    assert (await db.get_giveaway(g_plain))["series_id"] is None
+
+
+async def test_migration_old_schema(tmp_path):
+    import aiosqlite
+
+    path = str(tmp_path / "old.db")
+    async with aiosqlite.connect(path) as c:
+        await c.execute(
+            "CREATE TABLE giveaways (id INTEGER PRIMARY KEY, title TEXT, status TEXT)"
+        )
+        await c.commit()
+    d = Database(path)
+    await d.connect()
+    async with d._conn.execute("PRAGMA table_info(giveaways)") as cur:
+        cols = {r["name"] for r in await cur.fetchall()}
+    assert {"finished_at", "series_id"} <= cols
+    await d.close()
+
+
 async def test_wins_and_previous_finished(db):
     g1, _ = await _make_giveaway(db)
     g2, _ = await _make_giveaway(db)

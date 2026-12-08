@@ -1,12 +1,13 @@
-from datetime import timezone
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
 from . import services
 from .config import Config
 from .db import Database
-from .timeutil import now_utc
+from .timeutil import local_tz, now_utc
 
 
 class GiveawayScheduler:
@@ -52,8 +53,34 @@ class GiveawayScheduler:
             if job is not None:
                 job.remove()
 
+    def schedule_series(self, s: dict) -> None:
+        hour, minute = map(int, s["start_time"].split(":"))
+        self._sched.add_job(
+            services.spawn_series_giveaway,
+            CronTrigger(
+                day_of_week=s["weekday"],
+                hour=hour,
+                minute=minute,
+                timezone=local_tz(self.cfg.utc_offset_hours),
+            ),
+            kwargs={"db": self.db, "sched": self, "sid": s["id"]},
+            id=f"series_{s['id']}",
+            replace_existing=True,
+        )
+
+    def cancel_series(self, sid: int) -> None:
+        job = self._sched.get_job(f"series_{sid}")
+        if job is not None:
+            job.remove()
+
+    def next_run_time(self, sid: int) -> datetime | None:
+        job = self._sched.get_job(f"series_{sid}")
+        return job.next_run_time if job is not None else None
+
     async def restore(self) -> None:
         for g in await self.db.list_by_status("scheduled"):
             self.schedule_start(g)
         for g in await self.db.list_by_status("active"):
             self.schedule_end(g)
+        for s in await self.db.list_series(enabled_only=True):
+            self.schedule_series(s)

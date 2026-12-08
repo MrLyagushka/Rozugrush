@@ -1,6 +1,7 @@
 import html
 import random
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus, ParseMode
@@ -9,6 +10,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import Config
 from .db import Database
+from .timeutil import now_utc
 
 SUBSCRIBED_STATUSES = {
     ChatMemberStatus.CREATOR,
@@ -139,6 +141,18 @@ async def finish_giveaway(bot: Bot, db: Database, cfg: Config, gid: int) -> None
             pass
     await db.record_winners(gid, [w["user_id"] for w in winners])
     await db.set_status(gid, "finished")
+
+
+async def spawn_series_giveaway(db: Database, sched, sid: int) -> None:
+    s = await db.get_series(sid)
+    if not s or not s["enabled"]:
+        return
+    start = now_utc()
+    end = start + timedelta(hours=s["duration_hours"])
+    gid = await db.create_giveaway(
+        s["title"], s["prize"], s["winners_count"], start, end, s["post_id"], series_id=sid
+    )
+    sched.schedule_start({"id": gid, "start_at": start})
 
 
 async def cancel_giveaway(bot: Bot, db: Database, sched, cfg: Config, gid: int) -> None:

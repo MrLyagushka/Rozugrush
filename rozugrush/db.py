@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS giveaways (
     status TEXT NOT NULL DEFAULT 'scheduled',
     channel_message_id INTEGER,
     created_at TEXT NOT NULL,
-    finished_at TEXT
+    finished_at TEXT,
+    series_id INTEGER REFERENCES series(id)
 );
 CREATE TABLE IF NOT EXISTS wins (
     giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
@@ -37,6 +38,18 @@ CREATE TABLE IF NOT EXISTS participants (
     full_name TEXT,
     joined_at TEXT NOT NULL,
     PRIMARY KEY (giveaway_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS series (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    prize TEXT NOT NULL,
+    winners_count INTEGER NOT NULL,
+    post_id INTEGER REFERENCES posts(id),
+    weekday INTEGER NOT NULL,
+    start_time TEXT NOT NULL,
+    duration_hours INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -61,6 +74,10 @@ class Database:
             cols = {r["name"] for r in await cur.fetchall()}
         if "finished_at" not in cols:
             await self._conn.execute("ALTER TABLE giveaways ADD COLUMN finished_at TEXT")
+        if "series_id" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE giveaways ADD COLUMN series_id INTEGER REFERENCES series(id)"
+            )
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -94,10 +111,12 @@ class Database:
         start_at: datetime,
         end_at: datetime,
         post_id: int,
+        series_id: int | None = None,
     ) -> int:
         cur = await self._conn.execute(
             "INSERT INTO giveaways (title, prize, winners_count, start_at, end_at,"
-            " post_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)",
+            " post_id, status, created_at, series_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)",
             (
                 title,
                 prize,
@@ -106,6 +125,7 @@ class Database:
                 end_at.isoformat(),
                 post_id,
                 now_utc().isoformat(),
+                series_id,
             ),
         )
         await self._conn.commit()
@@ -202,3 +222,55 @@ class Database:
             (giveaway_id,),
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
+
+    async def create_series(
+        self,
+        title: str,
+        prize: str,
+        winners_count: int,
+        post_id: int,
+        weekday: int,
+        start_time: str,
+        duration_hours: int,
+    ) -> int:
+        cur = await self._conn.execute(
+            "INSERT INTO series (title, prize, winners_count, post_id, weekday,"
+            " start_time, duration_hours, enabled, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (
+                title,
+                prize,
+                winners_count,
+                post_id,
+                weekday,
+                start_time,
+                duration_hours,
+                now_utc().isoformat(),
+            ),
+        )
+        await self._conn.commit()
+        return cur.lastrowid
+
+    async def get_series(self, series_id: int) -> dict | None:
+        async with self._conn.execute(
+            "SELECT * FROM series WHERE id = ?", (series_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def list_series(self, enabled_only: bool = False) -> list[dict]:
+        query = "SELECT * FROM series"
+        if enabled_only:
+            query += " WHERE enabled = 1"
+        async with self._conn.execute(query + " ORDER BY id DESC") as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def set_series_enabled(self, series_id: int, enabled: bool) -> None:
+        await self._conn.execute(
+            "UPDATE series SET enabled = ? WHERE id = ?", (int(enabled), series_id)
+        )
+        await self._conn.commit()
+
+    async def delete_series(self, series_id: int) -> None:
+        await self._conn.execute("DELETE FROM series WHERE id = ?", (series_id,))
+        await self._conn.commit()

@@ -193,6 +193,32 @@ async def test_result_template_editable(db):
     assert "🏆 Победители:" in text
 
 
+async def test_result_no_participants_builtin(db):
+    gid = await _active_giveaway(db)
+    bot = _bot()
+    await finish_giveaway(bot, db, CFG, gid)
+    channel_calls = [
+        c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == CFG.channel_id
+    ]
+    assert "Никто не участвовал." in channel_calls[0].kwargs["text"]
+
+
+async def test_result_no_winners_builtin(db):
+    from rozugrush.services import RESULT_NO_WINNERS
+
+    g1 = await _active_giveaway(db, winners_count=2)
+    await _join(db, g1, 1, 2)
+    await finish_giveaway(_bot(), db, CFG, g1)
+    g2 = await _active_giveaway(db)
+    await _join(db, g2, 1, 2)
+    bot = _bot()
+    await finish_giveaway(bot, db, CFG, g2)
+    channel_calls = [
+        c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == CFG.channel_id
+    ]
+    assert RESULT_NO_WINNERS in channel_calls[0].kwargs["text"]
+
+
 async def test_disabled_result_message_skips_channel_post(db):
     from rozugrush.texts import DEFAULT_TEXTS
 

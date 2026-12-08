@@ -11,9 +11,6 @@ DEFAULT_TEXTS = {
         "\n"
         "{winners}"
     ),
-    "result_winners_header": "🏆 Победители:",
-    "result_no_winners": "Победителей нет: все участники отписаны от канала или выиграли предыдущий розыгрыш.",
-    "result_no_participants": "Никто не участвовал.",
     "selftest_channel_msg": "🧪 Тест Rozugrush: отправка сообщений в канал работает.",
     "join_inactive": "Розыгрыш уже не активен.",
     "join_subscribe": "Чтобы участвовать, подпишитесь на канал и нажмите «Участвовать» ещё раз.",
@@ -196,10 +193,7 @@ DEFAULT_TEXTS = {
 }
 
 TEXT_GROUPS = {
-    "📢 Канал": [
-        "btn_join", "result_message", "result_winners_header",
-        "result_no_winners", "result_no_participants", "selftest_channel_msg",
-    ],
+    "📢 Канал": ["btn_join", "result_message", "selftest_channel_msg"],
     "🙋 Участие": ["join_inactive", "join_subscribe", "join_ok", "join_already"],
     "💰 Призы": [
         "prize_dm", "test_dm", "bedolaga_prize_description", "bedolaga_test_description",
@@ -249,9 +243,6 @@ TEXT_GROUPS = {
 TEXT_LABELS = {
     "btn_join": "Кнопка «Участвовать»",
     "result_message": "Итоги в канале (шаблон)",
-    "result_winners_header": "Итоги: шапка победителей",
-    "result_no_winners": "Итоги: нет победителей",
-    "result_no_participants": "Итоги: никто не участвовал",
     "selftest_channel_msg": "Тестовое сообщение в канал",
     "join_inactive": "Ответ: розыгрыш не активен",
     "join_subscribe": "Ответ: подпишись на канал",
@@ -395,6 +386,7 @@ KEY_GROUP = {key: group for group, keys in TEXT_GROUPS.items() for key in keys}
 # Ключи, заменённые цельными шаблонами; строки в БД удаляются при подключении.
 REMOVED_TEXT_KEYS = (
     "result_title", "result_prize", "result_count",
+    "result_winners_header", "result_no_winners", "result_no_participants",
     "card_giv_header", "card_prize", "card_winners", "card_start", "card_end",
     "card_status",
     "card_series_header", "card_repeat", "card_duration", "card_series_status",

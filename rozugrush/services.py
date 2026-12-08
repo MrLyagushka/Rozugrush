@@ -25,6 +25,12 @@ SUBSCRIBED_STATUSES = {
     ChatMemberStatus.MEMBER,
 }
 
+# Блок {winners} в итогах: часть единственного шаблона result_message,
+# поэтому не выносится в отдельные редактируемые настройки.
+RESULT_WINNERS_HEADER = "🏆 Победители:"
+RESULT_NO_WINNERS = "Победителей нет: все участники отписаны от канала или выиграли предыдущий розыгрыш."
+RESULT_NO_PARTICIPANTS = "Никто не участвовал."
+
 
 async def is_subscribed(bot: Bot, channel_id: int | str, user_id: int) -> bool:
     try:
@@ -238,13 +244,11 @@ async def finish_giveaway(
         excluded,
     )
     if winners:
-        block = [await get_text(db, "result_winners_header")]
-        block.extend(_mention(p) for p in winners)
-        winners_block = "\n".join(line for line in block if line)
+        winners_block = RESULT_WINNERS_HEADER + "\n" + "\n".join(_mention(p) for p in winners)
     elif participants:
-        winners_block = await get_text(db, "result_no_winners")
+        winners_block = RESULT_NO_WINNERS
     else:
-        winners_block = await get_text(db, "result_no_participants")
+        winners_block = RESULT_NO_PARTICIPANTS
     text = await get_text(
         db,
         "result_message",

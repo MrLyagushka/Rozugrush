@@ -62,8 +62,8 @@ async def test_bedolaga_test_description_editable(db):
 async def test_disabled_text_empty_and_btn_fallback(db):
     from rozugrush.texts import btn
 
-    await db.set_text_disabled("result_no_winners", True, DEFAULT_TEXTS["result_no_winners"])
-    assert await get_text(db, "result_no_winners") == ""
+    await db.set_text_disabled("join_subscribe", True, DEFAULT_TEXTS["join_subscribe"])
+    assert await get_text(db, "join_subscribe") == ""
     await db.set_text_disabled("btn_join", True, DEFAULT_TEXTS["btn_join"])
     assert await btn(db, "btn_join") == DEFAULT_TEXTS["btn_join"]
 

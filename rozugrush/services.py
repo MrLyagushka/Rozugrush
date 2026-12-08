@@ -1,16 +1,22 @@
+import asyncio
 import html
+import logging
 import random
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
+import aiohttp
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from .bedolaga import BedolagaClient, BedolagaError
 from .config import Config
 from .db import Database
 from .timeutil import now_utc
+
+log = logging.getLogger(__name__)
 
 SUBSCRIBED_STATUSES = {
     ChatMemberStatus.CREATOR,
@@ -99,7 +105,56 @@ def _mention(p: dict) -> str:
     return f'<a href="tg://user?id={p["user_id"]}">{name}</a>'
 
 
-async def finish_giveaway(bot: Bot, db: Database, cfg: Config, gid: int) -> None:
+def fmt_rubles(kopeks: int) -> str:
+    text = f"{kopeks / 100:.2f}".rstrip("0").rstrip(".")
+    return f"{text} ₽"
+
+
+async def issue_balance_prizes(db: Database, bedolaga: BedolagaClient, gid: int) -> list[dict]:
+    g = await db.get_giveaway(gid)
+    rows = await db.wins_with_status(gid)
+    pending = [r for r in rows if r["prize_status"] != "issued"]
+    for r in pending:
+        try:
+            user_id = await bedolaga.get_user_id(r["user_id"])
+            if user_id is None:
+                status = "not_found"
+            else:
+                await bedolaga.add_balance(
+                    user_id,
+                    g["balance_prize_kopeks"],
+                    f"Приз в розыгрыше #{gid} «{g['title']}»",
+                )
+                status = "issued"
+        except (BedolagaError, aiohttp.ClientError, asyncio.TimeoutError):
+            log.exception("Ошибка выдачи приза в розыгрыше %s пользователю %s", gid, r["user_id"])
+            status = "error"
+        await db.set_win_prize_status(gid, r["user_id"], status)
+        r["prize_status"] = status
+    return [r for r in pending if r["prize_status"] != "issued"]
+
+
+async def notify_admin_unissued(bot: Bot, cfg: Config, g: dict, unissued: list[dict]) -> None:
+    amount = fmt_rubles(g["balance_prize_kopeks"])
+    lines = [
+        f"⚠️ Приз на баланс не выдан автоматически — розыгрыш #{g['id']} «{g['title']}».",
+        f"Начисли вручную в Bedolaga по {amount}:",
+    ]
+    for r in unissued:
+        contact = f"@{r['username']}" if r["username"] else (r["full_name"] or "Участник")
+        reason = "не найден в Bedolaga" if r["prize_status"] == "not_found" else "ошибка API"
+        lines.append(f"• {contact} (id {r['user_id']}) — {reason}")
+    text = "\n".join(lines)
+    for admin_id in cfg.admin_ids:
+        try:
+            await bot.send_message(admin_id, text)
+        except (TelegramBadRequest, TelegramForbiddenError):
+            log.warning("Не удалось отправить уведомление админу %s", admin_id)
+
+
+async def finish_giveaway(
+    bot: Bot, db: Database, cfg: Config, gid: int, bedolaga: BedolagaClient | None = None
+) -> None:
     g = await db.get_giveaway(gid)
     if not g or g["status"] != "active":
         return
@@ -139,7 +194,14 @@ async def finish_giveaway(bot: Bot, db: Database, cfg: Config, gid: int) -> None
             )
         except TelegramBadRequest:
             pass
-    await db.record_winners(gid, [w["user_id"] for w in winners])
+    balance_prize = g["balance_prize_kopeks"] > 0 and bedolaga is not None
+    await db.record_winners(
+        gid, [w["user_id"] for w in winners], initial_status="pending" if balance_prize else None
+    )
+    if balance_prize:
+        unissued = await issue_balance_prizes(db, bedolaga, gid)
+        if unissued:
+            await notify_admin_unissued(bot, cfg, g, unissued)
     await db.set_status(gid, "finished")
 
 
@@ -150,7 +212,14 @@ async def spawn_series_giveaway(db: Database, sched, sid: int) -> None:
     start = now_utc()
     end = start + timedelta(hours=s["duration_hours"])
     gid = await db.create_giveaway(
-        s["title"], s["prize"], s["winners_count"], start, end, s["post_id"], series_id=sid
+        s["title"],
+        s["prize"],
+        s["winners_count"],
+        start,
+        end,
+        s["post_id"],
+        series_id=sid,
+        balance_prize_kopeks=s["balance_prize_kopeks"],
     )
     sched.schedule_start({"id": gid, "start_at": start})
 

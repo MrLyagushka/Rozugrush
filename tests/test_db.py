@@ -115,8 +115,27 @@ async def test_migration_old_schema(tmp_path):
     await d.connect()
     async with d._conn.execute("PRAGMA table_info(giveaways)") as cur:
         cols = {r["name"] for r in await cur.fetchall()}
-    assert {"finished_at", "series_id"} <= cols
+    assert {"finished_at", "series_id", "balance_prize_kopeks"} <= cols
     await d.close()
+
+
+async def test_balance_prize_and_win_status(db):
+    pid = await db.create_post("Пост", None)
+    start = now_utc()
+    gid = await db.create_giveaway(
+        "G", "P", 1, start, start + timedelta(hours=1), pid, balance_prize_kopeks=5000
+    )
+    assert (await db.get_giveaway(gid))["balance_prize_kopeks"] == 5000
+    await db.add_participant(gid, 7, "u7", "U Seven")
+    await db.record_winners(gid, [7], initial_status="pending")
+    await db.set_win_prize_status(gid, 7, "issued")
+    rows = await db.wins_with_status(gid)
+    assert rows[0]["prize_status"] == "issued"
+    assert rows[0]["username"] == "u7"
+    sid = await db.create_series(
+        "S", "P", 1, pid, 0, "18:00", 24, balance_prize_kopeks=700
+    )
+    assert (await db.get_series(sid))["balance_prize_kopeks"] == 700
 
 
 async def test_wins_and_previous_finished(db):

@@ -6,10 +6,16 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from ..bedolaga import BedolagaClient
 from ..config import Config
 from ..db import Database
 from ..scheduler import GiveawayScheduler
-from ..services import cancel_giveaway
+from ..services import (
+    cancel_giveaway,
+    fmt_rubles,
+    issue_balance_prizes,
+    notify_admin_unissued,
+)
 from ..timeutil import fmt_local, now_utc, parse_iso, parse_local
 
 STATUS_RU = {
@@ -20,6 +26,13 @@ STATUS_RU = {
 }
 WEEKDAYS_RU = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 WEEKDAYS_SHORT = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+PRIZE_STATUS_RU = {
+    "issued": "✅ выдано",
+    "not_found": "❌ не найден в Bedolaga",
+    "error": "⚠️ ошибка выдачи",
+    "pending": "🕒 ожидает выдачи",
+}
+BALANCE_QUESTION = "Приз на баланс Bedolaga в ₽ (0 — нет)?"
 
 
 class IsAdmin(Filter):
@@ -33,6 +46,7 @@ class IsAdmin(Filter):
 class NewGiveaway(StatesGroup):
     title = State()
     prize = State()
+    balance_prize = State()
     winners = State()
     start_at = State()
     end_at = State()
@@ -48,6 +62,7 @@ class NewPost(StatesGroup):
 class NewSeries(StatesGroup):
     title = State()
     prize = State()
+    balance_prize = State()
     winners = State()
     weekday = State()
     start_time = State()
@@ -198,6 +213,8 @@ def build_admin_router(cfg: Config) -> Router:
         ]
         if g.get("series_id"):
             lines.append(f"Серия: #{g['series_id']}")
+        if g["balance_prize_kopeks"] > 0:
+            lines.insert(2, f"Приз на баланс: {fmt_rubles(g['balance_prize_kopeks'])}")
         if g["status"] in ("active", "finished"):
             lines.append(f"Участников: {await db.count_participants(gid)}")
         rows = []
@@ -209,6 +226,18 @@ def build_admin_router(cfg: Config) -> Router:
             rows.append(
                 [InlineKeyboardButton(text="🔗 Привязать пост", callback_data=f"giv:link:{gid}")]
             )
+        if g["status"] == "finished" and g["balance_prize_kopeks"] > 0:
+            wins = await db.wins_with_status(gid)
+            for w in wins:
+                contact = (
+                    f"@{w['username']}" if w["username"] else (w["full_name"] or f"id {w['user_id']}")
+                )
+                status = PRIZE_STATUS_RU.get(w["prize_status"] or "pending", w["prize_status"])
+                lines.append(f"Приз: {contact} — {status}")
+            if any(w["prize_status"] != "issued" for w in wins):
+                rows.append(
+                    [InlineKeyboardButton(text="🔁 Выдать невыданные", callback_data=f"giv:prizes:{gid}")]
+                )
         rows.append([InlineKeyboardButton(text="⬅️ К списку", callback_data="menu:giv")])
         await target.message.edit_text(
             "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
@@ -224,6 +253,28 @@ def build_admin_router(cfg: Config) -> Router:
         gid = int(cb.data.split(":")[2])
         await cancel_giveaway(bot, db, sched, cfg, gid)
         await cb.answer("Розыгрыш отменён.")
+        await _show_card(cb, db, gid)
+
+    @r.callback_query(F.data.startswith("giv:prizes:"))
+    async def cb_giv_prizes(
+        cb: CallbackQuery, bot: Bot, db: Database, bedolaga: BedolagaClient | None
+    ) -> None:
+        gid = int(cb.data.split(":")[2])
+        g = await db.get_giveaway(gid)
+        if bedolaga is None:
+            await cb.answer("Bedolaga не настроен (.env).", show_alert=True)
+            return
+        if not g or g["balance_prize_kopeks"] <= 0:
+            await cb.answer("У розыгрыша нет приза на баланс.", show_alert=True)
+            return
+        unissued = await issue_balance_prizes(db, bedolaga, gid)
+        if unissued:
+            await notify_admin_unissued(bot, cfg, g, unissued)
+            await cb.answer(
+                f"Не выдано: {len(unissued)}. Контакты отправлены в личку.", show_alert=True
+            )
+        else:
+            await cb.answer("Все призы выданы ✅")
         await _show_card(cb, db, gid)
 
     @r.callback_query(F.data.startswith("giv:link:"))
@@ -298,10 +349,13 @@ def build_admin_router(cfg: Config) -> Router:
         d = await state.get_data()
         post = await db.get_post(d["post_id"])
         preview = post["text"][:100] if post else "—"
+        balance = d.get("balance_prize_kopeks", 0)
+        balance_line = f"Приз на баланс: {fmt_rubles(balance)}\n" if balance else ""
         text = (
             "📋 Проверь розыгрыш:\n"
             f"Название: {d['title']}\n"
             f"Приз: {d['prize']}\n"
+            f"{balance_line}"
             f"Победителей: {d['winners_count']}\n"
             f"Старт: {fmt_local(parse_iso(d['start_at']), cfg.utc_offset_hours)}\n"
             f"Финиш: {fmt_local(parse_iso(d['end_at']), cfg.utc_offset_hours)}\n"
@@ -320,7 +374,13 @@ def build_admin_router(cfg: Config) -> Router:
         d = await state.get_data()
         start, end = parse_iso(d["start_at"]), parse_iso(d["end_at"])
         gid = await db.create_giveaway(
-            d["title"], d["prize"], d["winners_count"], start, end, d["post_id"]
+            d["title"],
+            d["prize"],
+            d["winners_count"],
+            start,
+            end,
+            d["post_id"],
+            balance_prize_kopeks=d.get("balance_prize_kopeks", 0),
         )
         sched.schedule_start({"id": gid, "start_at": start})
         await state.clear()
@@ -338,6 +398,33 @@ def build_admin_router(cfg: Config) -> Router:
     @r.message(NewGiveaway.prize)
     async def step_prize(m: Message, state: FSMContext) -> None:
         await state.update_data(prize=m.text.strip())
+        await state.set_state(NewGiveaway.balance_prize)
+        await m.answer(BALANCE_QUESTION, reply_markup=cancel_kb())
+
+    async def _parse_balance(m: Message, state: FSMContext) -> int | None:
+        try:
+            rub = float(m.text.strip().replace(",", "."))
+            if rub < 0:
+                raise ValueError
+        except ValueError:
+            await m.answer("Нужно число ≥ 0, например 100 или 0.", reply_markup=cancel_kb())
+            return None
+        kopeks = round(rub * 100)
+        if kopeks > 0 and not (cfg.bedolaga_url and cfg.bedolaga_api_key):
+            await m.answer(
+                "Bedolaga не настроен (BEDOLAGA_URL и BEDOLAGA_API_KEY в .env). "
+                "Введи 0 или настрой интеграцию.",
+                reply_markup=cancel_kb(),
+            )
+            return None
+        return kopeks
+
+    @r.message(NewGiveaway.balance_prize)
+    async def step_balance_prize(m: Message, state: FSMContext) -> None:
+        kopeks = await _parse_balance(m, state)
+        if kopeks is None:
+            return
+        await state.update_data(balance_prize_kopeks=kopeks)
         await state.set_state(NewGiveaway.winners)
         await m.answer("Сколько победителей (число)?", reply_markup=cancel_kb())
 
@@ -505,6 +592,8 @@ def build_admin_router(cfg: Config) -> Router:
             f"Пост: #{s['post_id']}",
             f"Статус: {'🟢 активна' if s['enabled'] else '⏸ пауза'}",
         ]
+        if s["balance_prize_kopeks"] > 0:
+            lines.insert(2, f"Приз на баланс: {fmt_rubles(s['balance_prize_kopeks'])}")
         nxt = sched.next_run_time(sid)
         if nxt is not None:
             lines.append(f"Ближайший запуск: {fmt_local(nxt, cfg.utc_offset_hours)}")
@@ -560,6 +649,15 @@ def build_admin_router(cfg: Config) -> Router:
     @r.message(NewSeries.prize)
     async def series_prize(m: Message, state: FSMContext) -> None:
         await state.update_data(prize=m.text.strip())
+        await state.set_state(NewSeries.balance_prize)
+        await m.answer(BALANCE_QUESTION, reply_markup=cancel_kb())
+
+    @r.message(NewSeries.balance_prize)
+    async def series_balance_prize(m: Message, state: FSMContext) -> None:
+        kopeks = await _parse_balance(m, state)
+        if kopeks is None:
+            return
+        await state.update_data(balance_prize_kopeks=kopeks)
         await state.set_state(NewSeries.winners)
         await m.answer("Сколько победителей (число)?", reply_markup=cancel_kb())
 
@@ -656,10 +754,13 @@ def build_admin_router(cfg: Config) -> Router:
         d = await state.get_data()
         post = await db.get_post(d["post_id"])
         preview = post["text"][:100] if post else "—"
+        balance = d.get("balance_prize_kopeks", 0)
+        balance_line = f"Приз на баланс: {fmt_rubles(balance)}\n" if balance else ""
         text = (
             "📋 Проверь серию:\n"
             f"Название: {d['title']}\n"
             f"Приз: {d['prize']}\n"
+            f"{balance_line}"
             f"Победителей: {d['winners_count']}\n"
             f"Повтор: {WEEKDAYS_SHORT[d['weekday']]} в {d['start_time']} (еженедельно)\n"
             f"Длительность: {d['duration_hours']} ч\n"
@@ -686,6 +787,7 @@ def build_admin_router(cfg: Config) -> Router:
             d["weekday"],
             d["start_time"],
             d["duration_hours"],
+            balance_prize_kopeks=d.get("balance_prize_kopeks", 0),
         )
         sched.schedule_series(await db.get_series(sid))
         await state.clear()

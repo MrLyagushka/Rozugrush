@@ -11,10 +11,11 @@ from .timeutil import local_tz, now_utc
 
 
 class GiveawayScheduler:
-    def __init__(self, bot, db: Database, cfg: Config):
+    def __init__(self, bot, db: Database, cfg: Config, bedolaga=None):
         self.bot = bot
         self.db = db
         self.cfg = cfg
+        self.bedolaga = bedolaga
         self._sched = AsyncIOScheduler(timezone=timezone.utc)
 
     def start(self) -> None:
@@ -42,7 +43,13 @@ class GiveawayScheduler:
         self._sched.add_job(
             services.finish_giveaway,
             DateTrigger(run_date=max(g["end_at"], now_utc())),
-            kwargs={"bot": self.bot, "db": self.db, "cfg": self.cfg, "gid": g["id"]},
+            kwargs={
+                "bot": self.bot,
+                "db": self.db,
+                "cfg": self.cfg,
+                "gid": g["id"],
+                "bedolaga": self.bedolaga,
+            },
             id=f"end_{g['id']}",
             replace_existing=True,
         )

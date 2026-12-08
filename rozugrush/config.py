@@ -11,6 +11,8 @@ class Config:
     channel_id: int | str
     utc_offset_hours: int
     db_path: str
+    bedolaga_url: str = ""
+    bedolaga_api_key: str = ""
 
 
 def load_config() -> Config:
@@ -35,4 +37,6 @@ def load_config() -> Config:
         channel_id=channel,
         utc_offset_hours=int(os.environ.get("UTC_OFFSET_HOURS", "3")),
         db_path=os.environ.get("DB_PATH", "rozugrush.db"),
+        bedolaga_url=os.environ.get("BEDOLAGA_URL", "").strip().rstrip("/"),
+        bedolaga_api_key=os.environ.get("BEDOLAGA_API_KEY", "").strip(),
     )

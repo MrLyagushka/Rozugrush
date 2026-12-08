@@ -3,6 +3,7 @@ import logging
 
 from aiogram import Bot, Dispatcher
 
+from .bedolaga import BedolagaClient
 from .config import load_config
 from .db import Database
 from .handlers.admin import build_admin_router
@@ -18,11 +19,17 @@ async def main() -> None:
     db = Database(cfg.db_path)
     await db.connect()
     bot = Bot(cfg.bot_token)
-    sched = GiveawayScheduler(bot, db, cfg)
+    bedolaga = (
+        BedolagaClient(cfg.bedolaga_url, cfg.bedolaga_api_key)
+        if cfg.bedolaga_url and cfg.bedolaga_api_key
+        else None
+    )
+    sched = GiveawayScheduler(bot, db, cfg, bedolaga)
     dp = Dispatcher()
     dp["db"] = db
     dp["cfg"] = cfg
     dp["sched"] = sched
+    dp["bedolaga"] = bedolaga
     dp.include_router(participate_router)
     dp.include_router(build_admin_router(cfg))
     sched.start()

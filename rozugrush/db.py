@@ -23,12 +23,14 @@ CREATE TABLE IF NOT EXISTS giveaways (
     channel_message_id INTEGER,
     created_at TEXT NOT NULL,
     finished_at TEXT,
-    series_id INTEGER REFERENCES series(id)
+    series_id INTEGER REFERENCES series(id),
+    balance_prize_kopeks INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS wins (
     giveaway_id INTEGER NOT NULL REFERENCES giveaways(id),
     user_id INTEGER NOT NULL,
     created_at TEXT NOT NULL,
+    prize_status TEXT,
     PRIMARY KEY (giveaway_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS participants (
@@ -49,7 +51,8 @@ CREATE TABLE IF NOT EXISTS series (
     start_time TEXT NOT NULL,
     duration_hours INTEGER NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    balance_prize_kopeks INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -78,6 +81,14 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE giveaways ADD COLUMN series_id INTEGER REFERENCES series(id)"
             )
+        if "balance_prize_kopeks" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE giveaways ADD COLUMN balance_prize_kopeks INTEGER NOT NULL DEFAULT 0"
+            )
+        async with self._conn.execute("PRAGMA table_info(wins)") as cur:
+            win_cols = {r["name"] for r in await cur.fetchall()}
+        if "prize_status" not in win_cols:
+            await self._conn.execute("ALTER TABLE wins ADD COLUMN prize_status TEXT")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -112,11 +123,12 @@ class Database:
         end_at: datetime,
         post_id: int,
         series_id: int | None = None,
+        balance_prize_kopeks: int = 0,
     ) -> int:
         cur = await self._conn.execute(
             "INSERT INTO giveaways (title, prize, winners_count, start_at, end_at,"
-            " post_id, status, created_at, series_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)",
+            " post_id, status, created_at, series_id, balance_prize_kopeks)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?)",
             (
                 title,
                 prize,
@@ -126,6 +138,7 @@ class Database:
                 post_id,
                 now_utc().isoformat(),
                 series_id,
+                balance_prize_kopeks,
             ),
         )
         await self._conn.commit()
@@ -162,12 +175,32 @@ class Database:
             )
         await self._conn.commit()
 
-    async def record_winners(self, giveaway_id: int, user_ids: list[int]) -> None:
+    async def record_winners(
+        self, giveaway_id: int, user_ids: list[int], initial_status: str | None = None
+    ) -> None:
         await self._conn.executemany(
-            "INSERT OR IGNORE INTO wins (giveaway_id, user_id, created_at) VALUES (?, ?, ?)",
-            [(giveaway_id, uid, now_utc().isoformat()) for uid in user_ids],
+            "INSERT OR IGNORE INTO wins (giveaway_id, user_id, created_at, prize_status)"
+            " VALUES (?, ?, ?, ?)",
+            [(giveaway_id, uid, now_utc().isoformat(), initial_status) for uid in user_ids],
         )
         await self._conn.commit()
+
+    async def set_win_prize_status(self, giveaway_id: int, user_id: int, status: str) -> None:
+        await self._conn.execute(
+            "UPDATE wins SET prize_status = ? WHERE giveaway_id = ? AND user_id = ?",
+            (status, giveaway_id, user_id),
+        )
+        await self._conn.commit()
+
+    async def wins_with_status(self, giveaway_id: int) -> list[dict]:
+        async with self._conn.execute(
+            "SELECT w.user_id, w.prize_status, p.username, p.full_name"
+            " FROM wins w LEFT JOIN participants p"
+            " ON p.giveaway_id = w.giveaway_id AND p.user_id = w.user_id"
+            " WHERE w.giveaway_id = ? ORDER BY w.created_at",
+            (giveaway_id,),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
 
     async def winner_ids(self, giveaway_id: int) -> list[int]:
         async with self._conn.execute(
@@ -232,11 +265,12 @@ class Database:
         weekday: int,
         start_time: str,
         duration_hours: int,
+        balance_prize_kopeks: int = 0,
     ) -> int:
         cur = await self._conn.execute(
             "INSERT INTO series (title, prize, winners_count, post_id, weekday,"
-            " start_time, duration_hours, enabled, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            " start_time, duration_hours, enabled, created_at, balance_prize_kopeks)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (
                 title,
                 prize,
@@ -246,6 +280,7 @@ class Database:
                 start_time,
                 duration_hours,
                 now_utc().isoformat(),
+                balance_prize_kopeks,
             ),
         )
         await self._conn.commit()

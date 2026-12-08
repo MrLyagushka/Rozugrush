@@ -90,6 +90,12 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE giveaways ADD COLUMN balance_prize_kopeks INTEGER NOT NULL DEFAULT 0"
             )
+        async with self._conn.execute("PRAGMA table_info(series)") as cur:
+            series_cols = {r["name"] for r in await cur.fetchall()}
+        if "balance_prize_kopeks" not in series_cols:
+            await self._conn.execute(
+                "ALTER TABLE series ADD COLUMN balance_prize_kopeks INTEGER NOT NULL DEFAULT 0"
+            )
         async with self._conn.execute("PRAGMA table_info(wins)") as cur:
             win_cols = {r["name"] for r in await cur.fetchall()}
         if "prize_status" not in win_cols:

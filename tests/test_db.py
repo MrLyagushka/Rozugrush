@@ -119,6 +119,29 @@ async def test_migration_old_schema(tmp_path):
     await d.close()
 
 
+async def test_migration_series_balance_column(tmp_path):
+    import aiosqlite
+
+    path = str(tmp_path / "old_series.db")
+    async with aiosqlite.connect(path) as c:
+        await c.execute(
+            "CREATE TABLE series (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
+            " prize TEXT NOT NULL, winners_count INTEGER NOT NULL, post_id INTEGER,"
+            " weekday INTEGER NOT NULL, start_time TEXT NOT NULL, duration_hours INTEGER NOT NULL,"
+            " enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)"
+        )
+        await c.commit()
+    d = Database(path)
+    await d.connect()
+    async with d._conn.execute("PRAGMA table_info(series)") as cur:
+        cols = {r["name"] for r in await cur.fetchall()}
+    assert "balance_prize_kopeks" in cols
+    pid = await d.create_post("Пост", None)
+    sid = await d.create_series("S", "P", 1, pid, 0, "18:00", 24, balance_prize_kopeks=700)
+    assert (await d.get_series(sid))["balance_prize_kopeks"] == 700
+    await d.close()
+
+
 async def test_balance_prize_and_win_status(db):
     pid = await db.create_post("Пост", None)
     start = now_utc()

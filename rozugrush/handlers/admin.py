@@ -371,25 +371,24 @@ def build_admin_router(cfg: Config) -> Router:
         if g is None:
             await target.answer(await get_text(db, "alert_not_found_giv"), show_alert=True)
             return
-        lines = [
-            await get_text(db, "card_giv_header", id=g["id"], title=g["title"]),
-            await get_text(db, "card_prize", prize=g["prize"]),
-            await get_text(db, "card_winners", count=g["winners_count"]),
-            await get_text(db, "card_start", time=fmt_local(g["start_at"], cfg.utc_offset_hours)),
-            await get_text(db, "card_end", time=fmt_local(g["end_at"], cfg.utc_offset_hours)),
-            await get_text(db, "card_status", status=await get_text(db, f"status_{g['status']}")),
+        balance_line = (
+            await get_text(db, "card_balance_prize", amount=fmt_rubles(g["balance_prize_kopeks"]))
+            if g["balance_prize_kopeks"] > 0
+            else ""
+        )
+        post_line = (
             await get_text(db, "card_post", id=g["post_id"])
             if g["post_id"]
-            else await get_text(db, "card_no_post"),
-        ]
-        if g.get("series_id"):
-            lines.append(await get_text(db, "card_series", id=g["series_id"]))
-        if g["balance_prize_kopeks"] > 0:
-            lines.insert(
-                2, await get_text(db, "card_balance_prize", amount=fmt_rubles(g["balance_prize_kopeks"]))
-            )
-        if g["status"] in ("active", "finished"):
-            lines.append(await get_text(db, "card_participants", count=await db.count_participants(gid)))
+            else await get_text(db, "card_no_post")
+        )
+        series_line = (
+            await get_text(db, "card_series", id=g["series_id"]) if g.get("series_id") else ""
+        )
+        participants_line = (
+            await get_text(db, "card_participants", count=await db.count_participants(gid))
+            if g["status"] in ("active", "finished")
+            else ""
+        )
         rows = []
         if g["status"] in ("scheduled", "active"):
             rows.append(
@@ -407,14 +406,17 @@ def build_admin_router(cfg: Config) -> Router:
                     )
                 ]
             )
+        prizes_block = ""
         if g["status"] == "finished" and g["balance_prize_kopeks"] > 0:
             wins = await db.wins_with_status(gid)
+            prize_lines = []
             for w in wins:
                 contact = (
                     f"@{w['username']}" if w["username"] else (w["full_name"] or f"id {w['user_id']}")
                 )
                 status = await get_text(db, f"prize_status_{w['prize_status'] or 'pending'}")
-                lines.append(await get_text(db, "card_prize_line", contact=contact, status=status))
+                prize_lines.append(await get_text(db, "card_prize_line", contact=contact, status=status))
+            prizes_block = "\n".join(line for line in prize_lines if line)
             if any(w["prize_status"] != "issued" for w in wins):
                 rows.append(
                     [
@@ -430,8 +432,24 @@ def build_admin_router(cfg: Config) -> Router:
         rows.append(
             [InlineKeyboardButton(text=await btn(db, "btn_to_list"), callback_data="menu:giv")]
         )
+        text = await btn(
+            db,
+            "card_giv",
+            id=g["id"],
+            title=g["title"],
+            prize=g["prize"],
+            count=g["winners_count"],
+            start=fmt_local(g["start_at"], cfg.utc_offset_hours),
+            end=fmt_local(g["end_at"], cfg.utc_offset_hours),
+            status=await get_text(db, f"status_{g['status']}"),
+            balance_line=balance_line,
+            post_line=post_line,
+            series_line=series_line,
+            participants_line=participants_line,
+            prizes_block=prizes_block,
+        )
         await target.message.edit_text(
-            "\n".join(line for line in lines if line),
+            "\n".join(line for line in text.split("\n") if line),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await target.answer()
@@ -553,26 +571,28 @@ def build_admin_router(cfg: Config) -> Router:
         post = await db.get_post(d["post_id"])
         preview = post["text"][:100] if post else "—"
         balance = d.get("balance_prize_kopeks", 0)
-        lines = [
-            await get_text(db, "confirm_giv_header"),
-            await get_text(db, "confirm_title", title=d["title"]),
-            await get_text(db, "confirm_prize", prize=d["prize"]),
-        ]
-        if balance:
-            lines.append(await get_text(db, "confirm_balance", amount=fmt_rubles(balance)))
-        lines += [
-            await get_text(db, "confirm_winners", count=d["winners_count"]),
-            await get_text(db, "confirm_start", time=fmt_local(parse_iso(d["start_at"]), cfg.utc_offset_hours)),
-            await get_text(db, "confirm_end", time=fmt_local(parse_iso(d["end_at"]), cfg.utc_offset_hours)),
-            await get_text(db, "confirm_post", id=d["post_id"], preview=preview),
-        ]
+        balance_line = (
+            await get_text(db, "confirm_balance", amount=fmt_rubles(balance)) if balance else ""
+        )
+        text = await btn(
+            db,
+            "confirm_giv",
+            title=d["title"],
+            prize=d["prize"],
+            count=d["winners_count"],
+            start=fmt_local(parse_iso(d["start_at"]), cfg.utc_offset_hours),
+            end=fmt_local(parse_iso(d["end_at"]), cfg.utc_offset_hours),
+            post=d["post_id"],
+            preview=preview,
+            balance_line=balance_line,
+        )
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text=await btn(db, "btn_create"), callback_data="giv:create")],
                 [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")],
             ]
         )
-        await target.answer("\n".join(line for line in lines if line), reply_markup=kb)
+        await target.answer("\n".join(line for line in text.split("\n") if line), reply_markup=kb)
 
     @r.callback_query(F.data == "giv:create")
     async def cb_giv_create(cb: CallbackQuery, state: FSMContext, db: Database, sched: GiveawayScheduler) -> None:
@@ -770,24 +790,17 @@ def build_admin_router(cfg: Config) -> Router:
             return
         wd = await get_text(db, f"weekday_short_{s['weekday']}")
         status = await get_text(db, "series_active" if s["enabled"] else "series_paused")
-        lines = [
-            await get_text(db, "card_series_header", id=s["id"], title=s["title"]),
-            await get_text(db, "card_prize", prize=s["prize"]),
-            await get_text(db, "card_winners", count=s["winners_count"]),
-            await get_text(db, "card_repeat", weekday=wd, time=s["start_time"]),
-            await get_text(db, "card_duration", hours=s["duration_hours"]),
-            await get_text(db, "card_post", id=s["post_id"]),
-            await get_text(db, "card_series_status", status=status),
-        ]
-        if s["balance_prize_kopeks"] > 0:
-            lines.insert(
-                2, await get_text(db, "card_balance_prize", amount=fmt_rubles(s["balance_prize_kopeks"]))
-            )
+        balance_line = (
+            await get_text(db, "card_balance_prize", amount=fmt_rubles(s["balance_prize_kopeks"]))
+            if s["balance_prize_kopeks"] > 0
+            else ""
+        )
         nxt = sched.next_run_time(sid)
-        if nxt is not None:
-            lines.append(
-                await get_text(db, "card_next_run", time=fmt_local(nxt, cfg.utc_offset_hours))
-            )
+        next_run_line = (
+            await get_text(db, "card_next_run", time=fmt_local(nxt, cfg.utc_offset_hours))
+            if nxt is not None
+            else ""
+        )
         rows = [
             [
                 InlineKeyboardButton(
@@ -802,8 +815,23 @@ def build_admin_router(cfg: Config) -> Router:
             ],
             [InlineKeyboardButton(text=await btn(db, "btn_to_list"), callback_data="menu:series")],
         ]
+        text = await btn(
+            db,
+            "card_series_view",
+            id=s["id"],
+            title=s["title"],
+            prize=s["prize"],
+            count=s["winners_count"],
+            weekday=wd,
+            time=s["start_time"],
+            hours=s["duration_hours"],
+            status=status,
+            balance_line=balance_line,
+            post_line=await get_text(db, "card_post", id=s["post_id"]),
+            next_run_line=next_run_line,
+        )
         await cb.message.edit_text(
-            "\n".join(line for line in lines if line),
+            "\n".join(line for line in text.split("\n") if line),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await cb.answer()
@@ -952,26 +980,29 @@ def build_admin_router(cfg: Config) -> Router:
         preview = post["text"][:100] if post else "—"
         balance = d.get("balance_prize_kopeks", 0)
         wd = await get_text(db, f"weekday_short_{d['weekday']}")
-        lines = [
-            await get_text(db, "confirm_series_header"),
-            await get_text(db, "confirm_title", title=d["title"]),
-            await get_text(db, "confirm_prize", prize=d["prize"]),
-        ]
-        if balance:
-            lines.append(await get_text(db, "confirm_balance", amount=fmt_rubles(balance)))
-        lines += [
-            await get_text(db, "confirm_winners", count=d["winners_count"]),
-            await get_text(db, "confirm_repeat", weekday=wd, time=d["start_time"]),
-            await get_text(db, "confirm_duration", hours=d["duration_hours"]),
-            await get_text(db, "confirm_post", id=d["post_id"], preview=preview),
-        ]
+        balance_line = (
+            await get_text(db, "confirm_balance", amount=fmt_rubles(balance)) if balance else ""
+        )
+        text = await btn(
+            db,
+            "confirm_series",
+            title=d["title"],
+            prize=d["prize"],
+            count=d["winners_count"],
+            weekday=wd,
+            time=d["start_time"],
+            hours=d["duration_hours"],
+            post=d["post_id"],
+            preview=preview,
+            balance_line=balance_line,
+        )
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
                 [InlineKeyboardButton(text=await btn(db, "btn_create"), callback_data="series:create")],
                 [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")],
             ]
         )
-        await target.answer("\n".join(line for line in lines if line), reply_markup=kb)
+        await target.answer("\n".join(line for line in text.split("\n") if line), reply_markup=kb)
 
     @r.callback_query(F.data == "series:create")
     async def cb_series_create(

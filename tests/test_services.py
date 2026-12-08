@@ -178,10 +178,8 @@ async def test_solo_participant_wins_repeatedly(db):
     assert await db.winner_ids(g2) == [1]
 
 
-async def test_disabled_result_piece_omitted(db):
-    from rozugrush.texts import DEFAULT_TEXTS
-
-    await db.set_text_disabled("result_prize", True, DEFAULT_TEXTS["result_prize"])
+async def test_result_template_editable(db):
+    await db.set_text("result_message", "🏁 «{title}» готово!\nУчастников: {count}\n{winners}")
     gid = await _active_giveaway(db)
     await _join(db, gid, 1)
     bot = _bot()
@@ -191,7 +189,24 @@ async def test_disabled_result_piece_omitted(db):
     ]
     text = channel_calls[0].kwargs["text"]
     assert "Приз:" not in text
-    assert "завершён" in text
+    assert "готово" in text
+    assert "🏆 Победители:" in text
+
+
+async def test_disabled_result_message_skips_channel_post(db):
+    from rozugrush.texts import DEFAULT_TEXTS
+
+    await db.set_text_disabled("result_message", True, DEFAULT_TEXTS["result_message"])
+    gid = await _active_giveaway(db)
+    await _join(db, gid, 1)
+    bot = _bot()
+    await finish_giveaway(bot, db, CFG, gid)
+    channel_calls = [
+        c for c in bot.send_message.await_args_list if c.kwargs["chat_id"] == CFG.channel_id
+    ]
+    assert channel_calls == []
+    assert (await db.get_giveaway(gid))["status"] == "finished"
+    assert await db.winner_ids(gid) == [1]
 
 
 async def test_repeat_giveaway_one_minute(db):

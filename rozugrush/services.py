@@ -154,8 +154,7 @@ async def issue_balance_prizes(
 async def notify_admin_unissued(bot: Bot, db: Database, cfg: Config, g: dict, unissued: list[dict]) -> None:
     amount = fmt_rubles(g["balance_prize_kopeks"])
     lines = [
-        await get_text(db, "admin_unissued_header", id=g["id"], title=g["title"]),
-        await get_text(db, "admin_unissued_amount", amount=amount),
+        await get_text(db, "admin_unissued_header", id=g["id"], title=g["title"], amount=amount),
     ]
     for r in unissued:
         contact = f"@{r['username']}" if r["username"] else (r["full_name"] or "Участник")
@@ -238,25 +237,29 @@ async def finish_giveaway(
         lambda uid: is_subscribed(bot, cfg.channel_id, uid),
         excluded,
     )
-    lines = [
-        await get_text(db, "result_title", title=html.escape(g["title"])),
-        await get_text(db, "result_prize", prize=html.escape(g["prize"])),
-        await get_text(db, "result_count", count=len(participants)),
-        "",
-    ]
     if winners:
-        lines.append(await get_text(db, "result_winners_header"))
-        lines.extend(_mention(p) for p in winners)
+        block = [await get_text(db, "result_winners_header")]
+        block.extend(_mention(p) for p in winners)
+        winners_block = "\n".join(line for line in block if line)
     elif participants:
-        lines.append(await get_text(db, "result_no_winners"))
+        winners_block = await get_text(db, "result_no_winners")
     else:
-        lines.append(await get_text(db, "result_no_participants"))
-    await bot.send_message(
-        chat_id=cfg.channel_id,
-        text="\n".join(line for line in lines if line),
-        reply_to_message_id=g["channel_message_id"],
-        parse_mode=ParseMode.HTML,
+        winners_block = await get_text(db, "result_no_participants")
+    text = await get_text(
+        db,
+        "result_message",
+        title=html.escape(g["title"]),
+        prize=html.escape(g["prize"]),
+        count=len(participants),
+        winners=winners_block,
     )
+    if text:
+        await bot.send_message(
+            chat_id=cfg.channel_id,
+            text=text.rstrip(),
+            reply_to_message_id=g["channel_message_id"],
+            parse_mode=ParseMode.HTML,
+        )
     if g["channel_message_id"]:
         try:
             await bot.edit_message_reply_markup(

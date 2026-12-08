@@ -4,9 +4,13 @@ from .db import Database
 
 DEFAULT_TEXTS = {
     "btn_join": "🎉 Участвовать",
-    "result_title": "🏁 Розыгрыш «{title}» завершён!",
-    "result_prize": "Приз: {prize}",
-    "result_count": "Участников: {count}",
+    "result_message": (
+        "🏁 Розыгрыш «{title}» завершён!\n"
+        "Приз: {prize}\n"
+        "Участников: {count}\n"
+        "\n"
+        "{winners}"
+    ),
     "result_winners_header": "🏆 Победители:",
     "result_no_winners": "Победителей нет: все участники отписаны от канала или выиграли предыдущий розыгрыш.",
     "result_no_participants": "Никто не участвовал.",
@@ -19,8 +23,10 @@ DEFAULT_TEXTS = {
     "test_dm": "🧪 Тест Rozugrush: на ваш баланс начислено {amount}.",
     "bedolaga_prize_description": "Приз в розыгрыше #{id} «{title}»",
     "bedolaga_test_description": "Rozugrush /test",
-    "admin_unissued_header": "⚠️ Приз на баланс не выдан автоматически — розыгрыш #{id} «{title}».",
-    "admin_unissued_amount": "Начисли вручную в Bedolaga по {amount}:",
+    "admin_unissued_header": (
+        "⚠️ Приз на баланс не выдан автоматически — розыгрыш #{id} «{title}».\n"
+        "Начисли вручную в Bedolaga по {amount}:"
+    ),
     "admin_unissued_line": "• {contact} (id {user_id}) — {reason}",
     "unissued_reason_not_found": "не найден в Bedolaga",
     "unissued_reason_error": "ошибка API",
@@ -81,12 +87,19 @@ DEFAULT_TEXTS = {
     "post_list_empty": "Постов пока нет.",
     "series_list_title": "🔁 Серии — повторяющиеся розыгрыши:",
     "series_list_empty": "Серий пока нет.",
-    "card_giv_header": "🎁 Розыгрыш #{id}: {title}",
-    "card_prize": "Приз: {prize}",
-    "card_winners": "Победителей: {count}",
-    "card_start": "Старт: {time}",
-    "card_end": "Финиш: {time}",
-    "card_status": "Статус: {status}",
+    "card_giv": (
+        "🎁 Розыгрыш #{id}: {title}\n"
+        "Приз: {prize}\n"
+        "{balance_line}\n"
+        "Победителей: {count}\n"
+        "Старт: {start}\n"
+        "Финиш: {end}\n"
+        "Статус: {status}\n"
+        "{post_line}\n"
+        "{series_line}\n"
+        "{participants_line}\n"
+        "{prizes_block}"
+    ),
     "card_post": "Пост: #{id}",
     "card_no_post": "Пост: не привязан",
     "card_series": "Серия: #{id}",
@@ -95,10 +108,17 @@ DEFAULT_TEXTS = {
     "status_active": "🟢 активен",
     "status_finished": "🏁 завершён",
     "status_cancelled": "❌ отменён",
-    "card_series_header": "🔁 Серия #{id}: {title}",
-    "card_repeat": "Повтор: {weekday} в {time} (еженедельно)",
-    "card_duration": "Длительность: {hours} ч",
-    "card_series_status": "Статус: {status}",
+    "card_series_view": (
+        "🔁 Серия #{id}: {title}\n"
+        "Приз: {prize}\n"
+        "{balance_line}\n"
+        "Победителей: {count}\n"
+        "Повтор: {weekday} в {time} (еженедельно)\n"
+        "Длительность: {hours} ч\n"
+        "{post_line}\n"
+        "Статус: {status}\n"
+        "{next_run_line}"
+    ),
     "series_active": "🟢 активна",
     "series_paused": "⏸ пауза",
     "card_next_run": "Ближайший запуск: {time}",
@@ -127,16 +147,26 @@ DEFAULT_TEXTS = {
     "err_time_format": "Не понял формат. Пример: 18:00.",
     "err_duration": "Нужно целое число от 1 до 168 (неделя).",
     "err_photo": "Пришли фото или напиши «пропустить».",
-    "confirm_giv_header": "📋 Проверь розыгрыш:",
-    "confirm_series_header": "📋 Проверь серию:",
-    "confirm_title": "Название: {title}",
-    "confirm_prize": "Приз: {prize}",
-    "confirm_winners": "Победителей: {count}",
-    "confirm_start": "Старт: {time}",
-    "confirm_end": "Финиш: {time}",
-    "confirm_post": "Пост #{id}: {preview}",
-    "confirm_repeat": "Повтор: {weekday} в {time} (еженедельно)",
-    "confirm_duration": "Длительность: {hours} ч",
+    "confirm_giv": (
+        "📋 Проверь розыгрыш:\n"
+        "Название: {title}\n"
+        "Приз: {prize}\n"
+        "{balance_line}\n"
+        "Победителей: {count}\n"
+        "Старт: {start}\n"
+        "Финиш: {end}\n"
+        "Пост #{post}: {preview}"
+    ),
+    "confirm_series": (
+        "📋 Проверь серию:\n"
+        "Название: {title}\n"
+        "Приз: {prize}\n"
+        "{balance_line}\n"
+        "Победителей: {count}\n"
+        "Повтор: {weekday} в {time} (еженедельно)\n"
+        "Длительность: {hours} ч\n"
+        "Пост #{post}: {preview}"
+    ),
     "giv_created": "✅ Розыгрыш #{id} создан и запланирован.",
     "post_created": "✅ Пост #{id} создан.",
     "series_created": "✅ Серия #{id} создана. Розыгрыши будут создаваться автоматически.",
@@ -167,14 +197,13 @@ DEFAULT_TEXTS = {
 
 TEXT_GROUPS = {
     "📢 Канал": [
-        "btn_join", "result_title", "result_prize", "result_count",
-        "result_winners_header", "result_no_winners", "result_no_participants",
-        "selftest_channel_msg",
+        "btn_join", "result_message", "result_winners_header",
+        "result_no_winners", "result_no_participants", "selftest_channel_msg",
     ],
     "🙋 Участие": ["join_inactive", "join_subscribe", "join_ok", "join_already"],
     "💰 Призы": [
         "prize_dm", "test_dm", "bedolaga_prize_description", "bedolaga_test_description",
-        "admin_unissued_header", "admin_unissued_amount", "admin_unissued_line",
+        "admin_unissued_header", "admin_unissued_line",
         "unissued_reason_not_found", "unissued_reason_error",
         "prize_status_issued", "prize_status_not_found", "prize_status_error",
         "prize_status_pending", "prizes_all_issued", "prizes_retry_fail",
@@ -196,20 +225,17 @@ TEXT_GROUPS = {
         "btn_pause", "btn_resume", "btn_delete", "btn_create",
         "giv_list_title", "giv_list_empty", "post_list_title", "post_list_empty",
         "series_list_title", "series_list_empty",
-        "card_giv_header", "card_prize", "card_winners", "card_start", "card_end",
-        "card_status", "card_post", "card_no_post", "card_series", "card_participants",
+        "card_giv", "card_post", "card_no_post", "card_series", "card_participants",
         "status_scheduled", "status_active", "status_finished", "status_cancelled",
-        "card_series_header", "card_repeat", "card_duration", "card_series_status",
-        "series_active", "series_paused", "card_next_run", "card_post_header", "photo_mark",
+        "card_series_view", "series_active", "series_paused", "card_next_run",
+        "card_post_header", "photo_mark",
         "q_giv_title", "q_prize", "q_winners", "q_start", "q_end", "q_post_pick",
         "q_post_text", "q_post_photo", "q_no_posts_create", "q_series_title",
         "q_weekday", "q_series_time", "q_duration", "q_series_post_pick",
         "q_new_post_text", "q_link_post",
         "err_number", "err_start_format", "err_end_format", "err_end_before_start",
         "err_time_format", "err_duration", "err_photo",
-        "confirm_giv_header", "confirm_series_header", "confirm_title", "confirm_prize",
-        "confirm_winners", "confirm_start", "confirm_end", "confirm_post",
-        "confirm_repeat", "confirm_duration",
+        "confirm_giv", "confirm_series",
         "giv_created", "post_created", "series_created", "giv_cancelled", "post_linked",
         "series_resumed", "series_paused_msg", "series_deleted",
         "alert_not_found_giv", "alert_not_found_post", "alert_not_found_series",
@@ -222,9 +248,7 @@ TEXT_GROUPS = {
 
 TEXT_LABELS = {
     "btn_join": "Кнопка «Участвовать»",
-    "result_title": "Итоги: заголовок",
-    "result_prize": "Итоги: приз",
-    "result_count": "Итоги: число участников",
+    "result_message": "Итоги в канале (шаблон)",
     "result_winners_header": "Итоги: шапка победителей",
     "result_no_winners": "Итоги: нет победителей",
     "result_no_participants": "Итоги: никто не участвовал",
@@ -237,8 +261,7 @@ TEXT_LABELS = {
     "test_dm": "DM админу о /test-пополнении",
     "bedolaga_prize_description": "Bedolaga: описание приза",
     "bedolaga_test_description": "Bedolaga: описание /test",
-    "admin_unissued_header": "Админу: приз не выдан (шапка)",
-    "admin_unissued_amount": "Админу: сумма к начислению",
+    "admin_unissued_header": "Админу: приз не выдан (шапка + сумма)",
     "admin_unissued_line": "Админу: строка победителя",
     "unissued_reason_not_found": "Причина: не найден",
     "unissued_reason_error": "Причина: ошибка API",
@@ -299,12 +322,7 @@ TEXT_LABELS = {
     "post_list_empty": "Список постов: пусто",
     "series_list_title": "Список серий: шапка",
     "series_list_empty": "Список серий: пусто",
-    "card_giv_header": "Карточка розыгрыша: шапка",
-    "card_prize": "Карточка: приз",
-    "card_winners": "Карточка: победителей",
-    "card_start": "Карточка: старт",
-    "card_end": "Карточка: финиш",
-    "card_status": "Карточка: статус",
+    "card_giv": "Карточка розыгрыша (шаблон)",
     "card_post": "Карточка: пост",
     "card_no_post": "Карточка: пост не привязан",
     "card_series": "Карточка: серия",
@@ -313,10 +331,7 @@ TEXT_LABELS = {
     "status_active": "Статус: активен",
     "status_finished": "Статус: завершён",
     "status_cancelled": "Статус: отменён",
-    "card_series_header": "Карточка серии: шапка",
-    "card_repeat": "Карточка серии: повтор",
-    "card_duration": "Карточка серии: длительность",
-    "card_series_status": "Карточка серии: статус",
+    "card_series_view": "Карточка серии (шаблон)",
     "series_active": "Серия: активна",
     "series_paused": "Серия: пауза",
     "card_next_run": "Карточка серии: ближайший запуск",
@@ -345,16 +360,8 @@ TEXT_LABELS = {
     "err_time_format": "Ошибка: формат времени",
     "err_duration": "Ошибка: длительность",
     "err_photo": "Ошибка: фото поста",
-    "confirm_giv_header": "Подтверждение розыгрыша: шапка",
-    "confirm_series_header": "Подтверждение серии: шапка",
-    "confirm_title": "Подтверждение: название",
-    "confirm_prize": "Подтверждение: приз",
-    "confirm_winners": "Подтверждение: победителей",
-    "confirm_start": "Подтверждение: старт",
-    "confirm_end": "Подтверждение: финиш",
-    "confirm_post": "Подтверждение: пост",
-    "confirm_repeat": "Подтверждение: повтор",
-    "confirm_duration": "Подтверждение: длительность",
+    "confirm_giv": "Подтверждение розыгрыша (шаблон)",
+    "confirm_series": "Подтверждение серии (шаблон)",
     "giv_created": "Розыгрыш создан",
     "post_created": "Пост создан",
     "series_created": "Серия создана",
@@ -385,6 +392,18 @@ TEXT_LABELS = {
 
 KEY_GROUP = {key: group for group, keys in TEXT_GROUPS.items() for key in keys}
 
+# Ключи, заменённые цельными шаблонами; строки в БД удаляются при подключении.
+REMOVED_TEXT_KEYS = (
+    "result_title", "result_prize", "result_count",
+    "card_giv_header", "card_prize", "card_winners", "card_start", "card_end",
+    "card_status",
+    "card_series_header", "card_repeat", "card_duration", "card_series_status",
+    "confirm_giv_header", "confirm_series_header", "confirm_title", "confirm_prize",
+    "confirm_winners", "confirm_start", "confirm_end", "confirm_post",
+    "confirm_repeat", "confirm_duration",
+    "admin_unissued_amount",
+)
+
 
 def placeholders(key: str) -> list[str]:
     return sorted({f for _, f, _, _ in Formatter().parse(DEFAULT_TEXTS[key]) if f})
@@ -401,5 +420,5 @@ async def get_text(db: Database, key: str, **kwargs) -> str:
         return DEFAULT_TEXTS[key].format(**kwargs)
 
 
-async def btn(db: Database, key: str) -> str:
-    return await get_text(db, key) or DEFAULT_TEXTS[key]
+async def btn(db: Database, key: str, **kwargs) -> str:
+    return await get_text(db, key, **kwargs) or DEFAULT_TEXTS[key].format(**kwargs)

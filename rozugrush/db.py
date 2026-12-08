@@ -100,6 +100,12 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE texts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"
             )
+        # локальный импорт: texts.py импортирует db на уровне модуля
+        from .texts import REMOVED_TEXT_KEYS
+
+        await self._conn.executemany(
+            "DELETE FROM texts WHERE key = ?", [(k,) for k in REMOVED_TEXT_KEYS]
+        )
         await self._conn.commit()
 
     async def close(self) -> None:

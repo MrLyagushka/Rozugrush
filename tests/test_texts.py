@@ -62,10 +62,70 @@ async def test_bedolaga_test_description_editable(db):
 async def test_disabled_text_empty_and_btn_fallback(db):
     from rozugrush.texts import btn
 
-    await db.set_text_disabled("result_prize", True, DEFAULT_TEXTS["result_prize"])
-    assert await get_text(db, "result_prize", prize="X") == ""
+    await db.set_text_disabled("result_no_winners", True, DEFAULT_TEXTS["result_no_winners"])
+    assert await get_text(db, "result_no_winners") == ""
     await db.set_text_disabled("btn_join", True, DEFAULT_TEXTS["btn_join"])
     assert await btn(db, "btn_join") == DEFAULT_TEXTS["btn_join"]
+
+
+async def test_btn_formats_merged_template(db):
+    from rozugrush.texts import btn
+
+    text = await btn(
+        db,
+        "card_giv",
+        id=1,
+        title="G",
+        prize="P",
+        count=2,
+        start="s",
+        end="e",
+        status="🟢 активен",
+        balance_line="",
+        post_line="Пост: #1",
+        series_line="",
+        participants_line="",
+        prizes_block="",
+    )
+    assert "🎁 Розыгрыш #1: G" in text
+    assert "{balance_line}" not in text
+    await db.set_text_disabled("card_giv", True, DEFAULT_TEXTS["card_giv"])
+    assert await btn(
+        db,
+        "card_giv",
+        id=1,
+        title="G",
+        prize="P",
+        count=2,
+        start="s",
+        end="e",
+        status="x",
+        balance_line="",
+        post_line="",
+        series_line="",
+        participants_line="",
+        prizes_block="",
+    ) == DEFAULT_TEXTS["card_giv"].format(
+        id=1, title="G", prize="P", count=2, start="s", end="e", status="x",
+        balance_line="", post_line="", series_line="", participants_line="", prizes_block="",
+    )
+
+
+async def test_removed_keys_cleanup_on_connect(tmp_path):
+    path = str(tmp_path / "m.db")
+    d = Database(path)
+    await d.connect()
+    await d.set_text("result_prize", "старое")
+    await d.set_text("confirm_title", "старое {title}")
+    await d.set_text("join_ok", "моё {count}")
+    await d.close()
+
+    d2 = Database(path)
+    await d2.connect()
+    assert await d2.get_text("result_prize") is None
+    assert await d2.get_text("confirm_title") is None
+    assert await d2.get_text("join_ok") == "моё {count}"
+    await d2.close()
 
 
 async def test_set_text_reenables(db):

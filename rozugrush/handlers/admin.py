@@ -15,6 +15,7 @@ from ..services import (
     fmt_rubles,
     issue_balance_prizes,
     notify_admin_unissued,
+    repeat_giveaway,
     run_self_test,
 )
 from ..texts import (
@@ -424,6 +425,9 @@ def build_admin_router(cfg: Config) -> Router:
                     ]
                 )
         rows.append(
+            [InlineKeyboardButton(text=await btn(db, "btn_repeat"), callback_data=f"giv:repeat:{gid}")]
+        )
+        rows.append(
             [InlineKeyboardButton(text=await btn(db, "btn_to_list"), callback_data="menu:giv")]
         )
         await target.message.edit_text(
@@ -442,6 +446,16 @@ def build_admin_router(cfg: Config) -> Router:
         await cancel_giveaway(bot, db, sched, cfg, gid)
         await cb.answer(await get_text(db, "giv_cancelled"))
         await _show_card(cb, db, gid)
+
+    @r.callback_query(F.data.startswith("giv:repeat:"))
+    async def cb_giv_repeat(cb: CallbackQuery, db: Database, sched: GiveawayScheduler) -> None:
+        gid = int(cb.data.split(":")[2])
+        new_id = await repeat_giveaway(db, sched, gid)
+        if new_id is None:
+            await cb.answer(await get_text(db, "alert_not_found_giv"), show_alert=True)
+            return
+        await cb.answer(await get_text(db, "repeat_created"))
+        await _show_card(cb, db, new_id)
 
     @r.callback_query(F.data.startswith("giv:prizes:"))
     async def cb_giv_prizes(

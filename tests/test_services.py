@@ -194,6 +194,30 @@ async def test_disabled_result_piece_omitted(db):
     assert "завершён" in text
 
 
+async def test_repeat_giveaway_one_minute(db):
+    from rozugrush.services import repeat_giveaway
+
+    pid = await db.create_post("Пост", None)
+    start = now_utc() - timedelta(hours=2)
+    gid = await db.create_giveaway(
+        "G", "Приз", 2, start, start + timedelta(hours=1), pid, balance_prize_kopeks=5000
+    )
+    await db.set_status(gid, "finished")
+    calls = []
+    sched = SimpleNamespace(schedule_start=lambda g: calls.append(g))
+    new_id = await repeat_giveaway(db, sched, gid)
+    ng = await db.get_giveaway(new_id)
+    assert ng["status"] == "scheduled"
+    assert ng["title"] == "G"
+    assert ng["winners_count"] == 2
+    assert ng["post_id"] == pid
+    assert ng["balance_prize_kopeks"] == 5000
+    assert ng["series_id"] is None
+    assert timedelta(seconds=59) < ng["end_at"] - ng["start_at"] <= timedelta(seconds=60)
+    assert calls[0]["id"] == new_id
+    assert await repeat_giveaway(db, sched, 999) is None
+
+
 async def test_prize_dm_forbidden_swallowed(db):
     pid = await db.create_post("Пост", None)
     start = now_utc() - timedelta(minutes=5)

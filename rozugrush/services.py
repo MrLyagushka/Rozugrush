@@ -275,6 +275,24 @@ async def finish_giveaway(
     await db.set_status(gid, "finished")
 
 
+async def repeat_giveaway(db: Database, sched, gid: int) -> int | None:
+    g = await db.get_giveaway(gid)
+    if not g:
+        return None
+    start = now_utc()
+    new_id = await db.create_giveaway(
+        g["title"],
+        g["prize"],
+        g["winners_count"],
+        start,
+        start + timedelta(minutes=1),
+        g["post_id"],
+        balance_prize_kopeks=g["balance_prize_kopeks"],
+    )
+    sched.schedule_start({"id": new_id, "start_at": start})
+    return new_id
+
+
 async def spawn_series_giveaway(db: Database, sched, sid: int) -> None:
     s = await db.get_series(sid)
     if not s or not s["enabled"]:

@@ -26,15 +26,15 @@
 
 ## Запуск (NixOS, без глобальных установок)
 
+`make` на машине нет — вызывай через `nix-shell -p gnumake`:
+
 ```bash
-nix-shell -p python3 --run '
-  python -m venv .venv &&
-  .venv/bin/pip install -q -r requirements.txt &&
-  .venv/bin/python -m rozugrush
-'
+nix-shell -p gnumake --run 'make install'  # venv + зависимости
+nix-shell -p gnumake --run 'make run'      # запуск бота (нужен .env)
+nix-shell -p gnumake --run 'make help'     # список всех целей
 ```
 
-Повторный запуск (venv уже есть):
+Без make (напрямую):
 
 ```bash
 nix-shell -p python3 --run '.venv/bin/python -m rozugrush'
@@ -53,12 +53,13 @@ docker compose down            # остановка (БД сохраняется
 
 SQLite хранится в именованном томе `bot-data` (`/data/rozugrush.db`), контейнер
 перезапускается автоматически (`restart: unless-stopped`) и работает от
-непривилегированного пользователя.
+непривилегированного пользователя. Те же действия через make: `make docker-up`,
+`make docker-logs`, `make docker-down`.
 
 ## Тесты
 
 ```bash
-nix-shell -p python3 --run '.venv/bin/python -m pytest -q'
+nix-shell -p gnumake --run 'make test'
 ```
 
 ## Команды админа (в личке бота)

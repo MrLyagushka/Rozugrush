@@ -70,18 +70,28 @@ nix-shell -p gnumake --run 'make test'
 
 ## Приз на баланс Bedolaga
 
-1. Получи API-ключ. Первый ключ (bootstrap): добавь в `.env` Bedolaga
-   `WEB_API_DEFAULT_TOKEN=<случайная строка>` и перезапусти Bedolaga — это
-   значение станет ключом `X-API-Key`. Помощник: `scripts/get_bedolaga_key.py`
-   (проверит API, создаст отдельный токен `rozugrush` существующим ключом или
-   подскажет bootstrap):
+1. Получи API-ключ на сервере с Bedolaga (ключ создаётся только там, не на
+   docs.bedolaga). Помощник — `scripts/get_bedolaga_key.py`:
 
    ```bash
-   .venv/bin/python scripts/get_bedolaga_key.py http://HOST:8080
-   .venv/bin/python scripts/get_bedolaga_key.py http://HOST:8080 --key КЛЮЧ
+   # 1) bootstrap: сгенерирует WEB_API_DEFAULT_TOKEN (openssl rand -hex 32)
+   #    и покажет блок .env (WEB_API_BIND=127.0.0.1 и др.)
+   python scripts/get_bedolaga_key.py --bootstrap
+   # 2) добавь блок в .env Bedolaga, перезапусти: docker compose up -d remnawave_bot
+   # 3) отдельный токен для Rozugrush (значение показывается один раз):
+   python scripts/get_bedolaga_key.py --key BOOTSTRAP_ТОКЕН --expires 2027-01-01T00:00:00Z
+   # управление: --list, --revoke ID, --activate ID, --delete ID
    ```
 
-2. В `.env` Rozugrush заполни `BEDOLAGA_URL` (URL экземпляра) и `BEDOLAGA_API_KEY`.
+   Ключ передаётся заголовком `X-API-Key` (запасной вариант — `Authorization:
+   Bearer`). Один ключ = полный админ-доступ: отдельный токен на интеграцию,
+   `expires_at`, отзыв при утечке.
+
+2. В `.env` Rozugrush заполни `BEDOLAGA_URL` и `BEDOLAGA_API_KEY`. Если оба
+   сервиса в Docker на одном сервере — подключи контейнер Rozugrush к сети
+   бота (external network, имя из `docker network ls | grep bot_network`) и
+   используй `BEDOLAGA_URL=http://remnawave_bot:8080` (внутренний порт =
+   `WEB_API_PORT`; публиковать порт наружу не нужно).
 3. При создании розыгрыша/серии укажи сумму приза на баланс в ₽ (0 — нет).
 
 При финише бот находит победителя в Bedolaga по telegram id

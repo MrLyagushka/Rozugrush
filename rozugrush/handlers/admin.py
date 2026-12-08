@@ -22,6 +22,7 @@ from ..texts import (
     KEY_GROUP,
     TEXT_GROUPS,
     TEXT_LABELS,
+    btn,
     get_text,
     placeholders,
 )
@@ -74,14 +75,14 @@ async def main_menu_kb(db: Database) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=await get_text(db, "btn_giveaways"), callback_data="menu:giv"),
-                InlineKeyboardButton(text=await get_text(db, "btn_posts"), callback_data="menu:posts"),
+                InlineKeyboardButton(text=await btn(db, "btn_giveaways"), callback_data="menu:giv"),
+                InlineKeyboardButton(text=await btn(db, "btn_posts"), callback_data="menu:posts"),
             ],
             [
-                InlineKeyboardButton(text=await get_text(db, "btn_new_giveaway"), callback_data="new:giv"),
-                InlineKeyboardButton(text=await get_text(db, "btn_new_post"), callback_data="new:post"),
+                InlineKeyboardButton(text=await btn(db, "btn_new_giveaway"), callback_data="new:giv"),
+                InlineKeyboardButton(text=await btn(db, "btn_new_post"), callback_data="new:post"),
             ],
-            [InlineKeyboardButton(text=await get_text(db, "btn_series"), callback_data="menu:series")],
+            [InlineKeyboardButton(text=await btn(db, "btn_series"), callback_data="menu:series")],
         ]
     )
 
@@ -89,7 +90,7 @@ async def main_menu_kb(db: Database) -> InlineKeyboardMarkup:
 async def cancel_kb(db: Database) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")]
+            [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")]
         ]
     )
 
@@ -97,7 +98,7 @@ async def cancel_kb(db: Database) -> InlineKeyboardMarkup:
 async def back_kb(db: Database, target: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=await get_text(db, "btn_back"), callback_data=target)]
+            [InlineKeyboardButton(text=await btn(db, "btn_back"), callback_data=target)]
         ]
     )
 
@@ -112,16 +113,28 @@ def groups_kb() -> InlineKeyboardMarkup:
 
 
 async def key_view(db: Database, key: str) -> tuple[str, InlineKeyboardMarkup]:
-    override = await db.get_text(key)
+    row = await db.get_text_row(key)
+    override = row["value"] if row else None
+    disabled = bool(row and row["disabled"])
     current = override if override is not None else DEFAULT_TEXTS[key]
     ph = placeholders(key)
     lines = [f"✏️ {TEXT_LABELS[key]}", "", "Текущий текст:", current]
+    if disabled:
+        lines += ["", "🚫 Отключён — кусочек не отправляется."]
     if ph:
         lines += ["", "Подстановки: " + ", ".join("{" + p + "}" for p in ph)]
-    if override is not None:
+    if row is not None:
         lines += ["", "Стандарт: " + DEFAULT_TEXTS[key]]
     rows = [[InlineKeyboardButton(text="✏️ Изменить", callback_data=f"txt:e:{key}")]]
-    if override is not None:
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔛 Включить" if disabled else "🚫 Отключить (/off)",
+                callback_data=f"txt:{'on' if disabled else 'off'}:{key}",
+            )
+        ]
+    )
+    if row is not None:
         rows.append([InlineKeyboardButton(text="↩️ Сброс к стандарту", callback_data=f"txt:r:{key}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"txt:g:{KEY_GROUP[key]}:0")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
@@ -179,7 +192,7 @@ def build_admin_router(cfg: Config) -> Router:
                 return
             kopeks = round(rub * 100)
         lines = await run_self_test(bot, db, cfg, bedolaga, m.from_user.id, kopeks)
-        await m.answer("\n".join(lines))
+        await m.answer("\n".join(line for line in lines if line))
 
     @r.message(Command("admin"))
     async def cmd_admin(m: Message, state: FSMContext) -> None:
@@ -201,14 +214,15 @@ def build_admin_router(cfg: Config) -> Router:
         group = parts[2]
         page = int(parts[3]) if len(parts) > 3 else 0
         keys = TEXT_GROUPS[group]
-        overridden = set(await db.list_text_keys())
+        states = {r["key"]: r["disabled"] for r in await db.list_texts()}
         pages = max(1, (len(keys) + PAGE_SIZE - 1) // PAGE_SIZE)
         page = min(max(page, 0), pages - 1)
         chunk = keys[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
         rows = [
             [
                 InlineKeyboardButton(
-                    text=TEXT_LABELS[k] + (" ✏️" if k in overridden else ""),
+                    text=TEXT_LABELS[k]
+                    + (" 🚫" if states.get(k) else " ✏️" if k in states else ""),
                     callback_data=f"txt:k:{k}",
                 )
             ]
@@ -241,7 +255,8 @@ def build_admin_router(cfg: Config) -> Router:
         ph = placeholders(key)
         hint = ("Подстановки: " + ", ".join("{" + p + "}" for p in ph) + "\n") if ph else ""
         await cb.message.edit_text(
-            f"Пришли новый текст для «{TEXT_LABELS[key]}».\n{hint}/cancel — отмена.",
+            f"Пришли новый текст для «{TEXT_LABELS[key]}».\n{hint}"
+            "/off — отключить кусочек.\n/cancel — отмена.",
             reply_markup=await cancel_kb(db),
         )
         await cb.answer()
@@ -253,6 +268,34 @@ def build_admin_router(cfg: Config) -> Router:
         await cb.answer("Сброшено к стандарту.")
         text, kb = await key_view(db, key)
         await cb.message.edit_text(text, reply_markup=kb)
+
+    @r.callback_query(F.data.startswith("txt:off:"))
+    async def cb_txt_off(cb: CallbackQuery, db: Database) -> None:
+        key = cb.data.split(":", 2)[2]
+        await db.set_text_disabled(key, True, DEFAULT_TEXTS[key])
+        await cb.answer("🚫 Кусочек отключён.")
+        text, kb = await key_view(db, key)
+        await cb.message.edit_text(text, reply_markup=kb)
+
+    @r.callback_query(F.data.startswith("txt:on:"))
+    async def cb_txt_on(cb: CallbackQuery, db: Database) -> None:
+        key = cb.data.split(":", 2)[2]
+        await db.set_text_disabled(key, False, DEFAULT_TEXTS[key])
+        await cb.answer("🔛 Кусочек включён.")
+        text, kb = await key_view(db, key)
+        await cb.message.edit_text(text, reply_markup=kb)
+
+    @r.message(TextEdit.value, Command("off"))
+    async def cmd_off(m: Message, state: FSMContext, db: Database) -> None:
+        d = await state.get_data()
+        key = d.get("key")
+        await state.clear()
+        if not key:
+            await _menu(m, db)
+            return
+        await db.set_text_disabled(key, True, DEFAULT_TEXTS[key])
+        text, kb = await key_view(db, key)
+        await m.answer("🚫 Кусочек отключён.\n\n" + text, reply_markup=kb)
 
     @r.message(TextEdit.value)
     async def step_text_value(m: Message, state: FSMContext, db: Database) -> None:
@@ -293,8 +336,8 @@ def build_admin_router(cfg: Config) -> Router:
             )
         rows.append(
             [
-                InlineKeyboardButton(text=await get_text(db, "btn_new_m"), callback_data="new:giv"),
-                InlineKeyboardButton(text=await get_text(db, "btn_menu"), callback_data="menu:main"),
+                InlineKeyboardButton(text=await btn(db, "btn_new_m"), callback_data="new:giv"),
+                InlineKeyboardButton(text=await btn(db, "btn_menu"), callback_data="menu:main"),
             ]
         )
         text = await get_text(db, "giv_list_title" if gs else "giv_list_empty")
@@ -314,8 +357,8 @@ def build_admin_router(cfg: Config) -> Router:
         ]
         rows.append(
             [
-                InlineKeyboardButton(text=await get_text(db, "btn_new_m"), callback_data="new:post"),
-                InlineKeyboardButton(text=await get_text(db, "btn_menu"), callback_data="menu:main"),
+                InlineKeyboardButton(text=await btn(db, "btn_new_m"), callback_data="new:post"),
+                InlineKeyboardButton(text=await btn(db, "btn_menu"), callback_data="menu:main"),
             ]
         )
         text = await get_text(db, "post_list_title" if posts else "post_list_empty")
@@ -351,7 +394,7 @@ def build_admin_router(cfg: Config) -> Router:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=await get_text(db, "btn_cancel_giv"), callback_data=f"giv:cancel:{gid}"
+                        text=await btn(db, "btn_cancel_giv"), callback_data=f"giv:cancel:{gid}"
                     )
                 ]
             )
@@ -359,7 +402,7 @@ def build_admin_router(cfg: Config) -> Router:
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=await get_text(db, "btn_link_post"), callback_data=f"giv:link:{gid}"
+                        text=await btn(db, "btn_link_post"), callback_data=f"giv:link:{gid}"
                     )
                 ]
             )
@@ -375,16 +418,17 @@ def build_admin_router(cfg: Config) -> Router:
                 rows.append(
                     [
                         InlineKeyboardButton(
-                            text=await get_text(db, "btn_retry_prizes"),
+                            text=await btn(db, "btn_retry_prizes"),
                             callback_data=f"giv:prizes:{gid}",
                         )
                     ]
                 )
         rows.append(
-            [InlineKeyboardButton(text=await get_text(db, "btn_to_list"), callback_data="menu:giv")]
+            [InlineKeyboardButton(text=await btn(db, "btn_to_list"), callback_data="menu:giv")]
         )
         await target.message.edit_text(
-            "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+            "\n".join(line for line in lines if line),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await target.answer()
 
@@ -436,7 +480,7 @@ def build_admin_router(cfg: Config) -> Router:
             ]
             for p in posts
         ]
-        rows.append([InlineKeyboardButton(text=await get_text(db, "btn_back"), callback_data=f"giv:{gid}")])
+        rows.append([InlineKeyboardButton(text=await btn(db, "btn_back"), callback_data=f"giv:{gid}")])
         await cb.message.edit_text(
             await get_text(db, "q_link_post"), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
         )
@@ -510,11 +554,11 @@ def build_admin_router(cfg: Config) -> Router:
         ]
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text=await get_text(db, "btn_create"), callback_data="giv:create")],
-                [InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")],
+                [InlineKeyboardButton(text=await btn(db, "btn_create"), callback_data="giv:create")],
+                [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")],
             ]
         )
-        await target.answer("\n".join(lines), reply_markup=kb)
+        await target.answer("\n".join(line for line in lines if line), reply_markup=kb)
 
     @r.callback_query(F.data == "giv:create")
     async def cb_giv_create(cb: CallbackQuery, state: FSMContext, db: Database, sched: GiveawayScheduler) -> None:
@@ -627,9 +671,9 @@ def build_admin_router(cfg: Config) -> Router:
             for p in posts
         ]
         rows.append(
-            [InlineKeyboardButton(text=await get_text(db, "btn_new_post"), callback_data="new:post:resume")]
+            [InlineKeyboardButton(text=await btn(db, "btn_new_post"), callback_data="new:post:resume")]
         )
-        rows.append([InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")])
+        rows.append([InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")])
         await m.answer(
             await get_text(db, "q_post_pick"), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
         )
@@ -684,8 +728,8 @@ def build_admin_router(cfg: Config) -> Router:
             )
         rows.append(
             [
-                InlineKeyboardButton(text=await get_text(db, "btn_new_f"), callback_data="new:series"),
-                InlineKeyboardButton(text=await get_text(db, "btn_menu"), callback_data="menu:main"),
+                InlineKeyboardButton(text=await btn(db, "btn_new_f"), callback_data="new:series"),
+                InlineKeyboardButton(text=await btn(db, "btn_menu"), callback_data="menu:main"),
             ]
         )
         text = await get_text(db, "series_list_title" if ss else "series_list_empty")
@@ -733,19 +777,20 @@ def build_admin_router(cfg: Config) -> Router:
         rows = [
             [
                 InlineKeyboardButton(
-                    text=await get_text(db, "btn_pause" if s["enabled"] else "btn_resume"),
+                    text=await btn(db, "btn_pause" if s["enabled"] else "btn_resume"),
                     callback_data=f"series:toggle:{sid}",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text=await get_text(db, "btn_delete"), callback_data=f"series:delete:{sid}"
+                    text=await btn(db, "btn_delete"), callback_data=f"series:delete:{sid}"
                 )
             ],
-            [InlineKeyboardButton(text=await get_text(db, "btn_to_list"), callback_data="menu:series")],
+            [InlineKeyboardButton(text=await btn(db, "btn_to_list"), callback_data="menu:series")],
         ]
         await cb.message.edit_text(
-            "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+            "\n".join(line for line in lines if line),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         )
         await cb.answer()
 
@@ -812,11 +857,11 @@ def build_admin_router(cfg: Config) -> Router:
         buttons = []
         for i in range(7):
             buttons.append(
-                InlineKeyboardButton(text=await get_text(db, f"weekday_{i}"), callback_data=f"wd:{i}")
+                InlineKeyboardButton(text=await btn(db, f"weekday_{i}"), callback_data=f"wd:{i}")
             )
         rows = [
             buttons,
-            [InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")],
+            [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")],
         ]
         await m.answer(await get_text(db, "q_weekday"), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -865,9 +910,9 @@ def build_admin_router(cfg: Config) -> Router:
             for p in posts
         ]
         rows.append(
-            [InlineKeyboardButton(text=await get_text(db, "btn_new_post"), callback_data="new:post:series_resume")]
+            [InlineKeyboardButton(text=await btn(db, "btn_new_post"), callback_data="new:post:series_resume")]
         )
-        rows.append([InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")])
+        rows.append([InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")])
         await m.answer(
             await get_text(db, "q_series_post_pick"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -908,11 +953,11 @@ def build_admin_router(cfg: Config) -> Router:
         ]
         kb = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text=await get_text(db, "btn_create"), callback_data="series:create")],
-                [InlineKeyboardButton(text=await get_text(db, "btn_cancel"), callback_data="fsm:cancel")],
+                [InlineKeyboardButton(text=await btn(db, "btn_create"), callback_data="series:create")],
+                [InlineKeyboardButton(text=await btn(db, "btn_cancel"), callback_data="fsm:cancel")],
             ]
         )
-        await target.answer("\n".join(lines), reply_markup=kb)
+        await target.answer("\n".join(line for line in lines if line), reply_markup=kb)
 
     @r.callback_query(F.data == "series:create")
     async def cb_series_create(

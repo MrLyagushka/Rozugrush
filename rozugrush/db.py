@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS series (
 );
 CREATE TABLE IF NOT EXISTS texts (
     key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+    value TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -93,6 +94,12 @@ class Database:
             win_cols = {r["name"] for r in await cur.fetchall()}
         if "prize_status" not in win_cols:
             await self._conn.execute("ALTER TABLE wins ADD COLUMN prize_status TEXT")
+        async with self._conn.execute("PRAGMA table_info(texts)") as cur:
+            text_cols = {r["name"] for r in await cur.fetchall()}
+        if "disabled" not in text_cols:
+            await self._conn.execute(
+                "ALTER TABLE texts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"
+            )
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -314,18 +321,30 @@ class Database:
         await self._conn.execute("DELETE FROM series WHERE id = ?", (series_id,))
         await self._conn.commit()
 
-    async def get_text(self, key: str) -> str | None:
+    async def get_text_row(self, key: str) -> dict | None:
         async with self._conn.execute(
-            "SELECT value FROM texts WHERE key = ?", (key,)
+            "SELECT * FROM texts WHERE key = ?", (key,)
         ) as cur:
             row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def get_text(self, key: str) -> str | None:
+        row = await self.get_text_row(key)
         return row["value"] if row else None
 
     async def set_text(self, key: str, value: str) -> None:
         await self._conn.execute(
-            "INSERT INTO texts (key, value) VALUES (?, ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            "INSERT INTO texts (key, value, disabled) VALUES (?, ?, 0)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value, disabled = 0",
             (key, value),
+        )
+        await self._conn.commit()
+
+    async def set_text_disabled(self, key: str, disabled: bool, default_value: str) -> None:
+        await self._conn.execute(
+            "INSERT INTO texts (key, value, disabled) VALUES (?, ?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET disabled = excluded.disabled",
+            (key, default_value, int(disabled)),
         )
         await self._conn.commit()
 
@@ -336,3 +355,7 @@ class Database:
     async def list_text_keys(self) -> list[str]:
         async with self._conn.execute("SELECT key FROM texts ORDER BY key") as cur:
             return [r["key"] for r in await cur.fetchall()]
+
+    async def list_texts(self) -> list[dict]:
+        async with self._conn.execute("SELECT * FROM texts ORDER BY key") as cur:
+            return [dict(r) for r in await cur.fetchall()]

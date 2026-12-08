@@ -387,9 +387,15 @@ def placeholders(key: str) -> list[str]:
 
 
 async def get_text(db: Database, key: str, **kwargs) -> str:
-    override = await db.get_text(key)
-    template = override if override is not None else DEFAULT_TEXTS[key]
+    row = await db.get_text_row(key)
+    if row and row["disabled"]:
+        return ""
+    template = row["value"] if row else DEFAULT_TEXTS[key]
     try:
         return template.format(**kwargs)
     except (KeyError, IndexError, ValueError):
         return DEFAULT_TEXTS[key].format(**kwargs)
+
+
+async def btn(db: Database, key: str) -> str:
+    return await get_text(db, key) or DEFAULT_TEXTS[key]

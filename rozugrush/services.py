@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from .bedolaga import BedolagaClient, BedolagaError
 from .config import Config
 from .db import Database
-from .texts import get_text
+from .texts import DEFAULT_TEXTS, btn, get_text
 from .timeutil import now_utc
 
 log = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ async def join_keyboard(db: Database, giveaway_id: int) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=await get_text(db, "btn_join"),
+                    text=await btn(db, "btn_join"),
                     callback_data=f"join:{giveaway_id}",
                 )
             ]
@@ -113,6 +113,8 @@ def fmt_rubles(kopeks: int) -> str:
 
 
 async def _dm(bot: Bot, user_id: int, text: str) -> None:
+    if not text:
+        return
     try:
         await bot.send_message(chat_id=user_id, text=text)
     except (TelegramBadRequest, TelegramForbiddenError):
@@ -164,7 +166,7 @@ async def notify_admin_unissued(bot: Bot, db: Database, cfg: Config, g: dict, un
         lines.append(
             await get_text(db, "admin_unissued_line", contact=contact, user_id=r["user_id"], reason=reason)
         )
-    text = "\n".join(lines)
+    text = "\n".join(line for line in lines if line)
     for admin_id in cfg.admin_ids:
         await _dm(bot, admin_id, text)
 
@@ -175,7 +177,8 @@ async def run_self_test(
     lines = [await get_text(db, "selftest_header")]
     try:
         msg = await bot.send_message(
-            chat_id=cfg.channel_id, text=await get_text(db, "selftest_channel_msg")
+            chat_id=cfg.channel_id,
+            text=await get_text(db, "selftest_channel_msg") or DEFAULT_TEXTS["selftest_channel_msg"],
         )
         lines.append(await get_text(db, "selftest_channel_ok"))
         try:
@@ -226,7 +229,9 @@ async def finish_giveaway(
     if not g or g["status"] != "active":
         return
     participants = await db.list_participants(gid)
-    excluded = await streak_excluded_ids(db, gid)
+    excluded = (
+        await streak_excluded_ids(db, gid) if len(participants) > 1 else frozenset()
+    )
     winners = await select_winners(
         participants,
         g["winners_count"],
@@ -248,7 +253,7 @@ async def finish_giveaway(
         lines.append(await get_text(db, "result_no_participants"))
     await bot.send_message(
         chat_id=cfg.channel_id,
-        text="\n".join(lines),
+        text="\n".join(line for line in lines if line),
         reply_to_message_id=g["channel_message_id"],
         parse_mode=ParseMode.HTML,
     )

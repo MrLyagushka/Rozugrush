@@ -57,3 +57,29 @@ async def test_bedolaga_test_description_editable(db):
     assert await get_text(db, "bedolaga_test_description") == "Rozugrush /test"
     await db.set_text("bedolaga_test_description", "Мой тест")
     assert await get_text(db, "bedolaga_test_description") == "Мой тест"
+
+
+async def test_disabled_text_empty_and_btn_fallback(db):
+    from rozugrush.texts import btn
+
+    await db.set_text_disabled("result_prize", True, DEFAULT_TEXTS["result_prize"])
+    assert await get_text(db, "result_prize", prize="X") == ""
+    await db.set_text_disabled("btn_join", True, DEFAULT_TEXTS["btn_join"])
+    assert await btn(db, "btn_join") == DEFAULT_TEXTS["btn_join"]
+
+
+async def test_set_text_reenables(db):
+    await db.set_text_disabled("join_ok", True, DEFAULT_TEXTS["join_ok"])
+    assert await get_text(db, "join_ok", count=1) == ""
+    await db.set_text("join_ok", "Новый {count}")
+    assert await get_text(db, "join_ok", count=1) == "Новый 1"
+
+
+async def test_disable_preserves_override(db):
+    await db.set_text("join_ok", "Мой {count}")
+    await db.set_text_disabled("join_ok", True, DEFAULT_TEXTS["join_ok"])
+    row = await db.get_text_row("join_ok")
+    assert row["value"] == "Мой {count}"
+    assert row["disabled"] == 1
+    await db.set_text_disabled("join_ok", False, DEFAULT_TEXTS["join_ok"])
+    assert await get_text(db, "join_ok", count=2) == "Мой 2"

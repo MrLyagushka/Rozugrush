@@ -70,8 +70,18 @@ nix-shell -p gnumake --run 'make test'
 
 ## Приз на баланс Bedolaga
 
-1. В админке Bedolaga создай API-ключ.
-2. В `.env` заполни `BEDOLAGA_URL` (URL экземпляра) и `BEDOLAGA_API_KEY`.
+1. Получи API-ключ. Первый ключ (bootstrap): добавь в `.env` Bedolaga
+   `WEB_API_DEFAULT_TOKEN=<случайная строка>` и перезапусти Bedolaga — это
+   значение станет ключом `X-API-Key`. Помощник: `scripts/get_bedolaga_key.py`
+   (проверит API, создаст отдельный токен `rozugrush` существующим ключом или
+   подскажет bootstrap):
+
+   ```bash
+   .venv/bin/python scripts/get_bedolaga_key.py http://HOST:8080
+   .venv/bin/python scripts/get_bedolaga_key.py http://HOST:8080 --key КЛЮЧ
+   ```
+
+2. В `.env` Rozugrush заполни `BEDOLAGA_URL` (URL экземпляра) и `BEDOLAGA_API_KEY`.
 3. При создании розыгрыша/серии укажи сумму приза на баланс в ₽ (0 — нет).
 
 При финише бот находит победителя в Bedolaga по telegram id
